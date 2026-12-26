@@ -1,0 +1,38 @@
+# Local profiles, private media and working data
+/private/
+/local-data/
+/gift/
+/config/profile.json
+/config/*.local.*
+/config/letters.json
+/assets/private/
+*.local.json
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.key
+
+# .NET, IDE and test outputs
+[Bb]in/
+[Oo]bj/
+.vs/
+.idea/
+*.user
+*.suo
+*.userprefs
+*.rsuser
+TestResults/
+coverage/
+artifacts/
+/dist/
+*.log
+*.binlog
+
+# OS metadata
+.DS_Store
+._*
+__MACOSX/
+Thumbs.db
+Desktop.ini
