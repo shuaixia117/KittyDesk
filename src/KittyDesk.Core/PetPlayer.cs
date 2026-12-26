@@ -29,6 +29,9 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
     public bool CanPlayBall => _m.Resolve("pounce") != "idle";
     public double? NextDue => new[] { _frameDue, _restDue, _bellyDue }.Min();
 
+    /// <summary>当前情形下接下来可能播放的动作的图片，按需要的先后排列，供提前解码。</summary>
+    public IEnumerable<string> Upcoming => (Playing ? ["watch", "crouch", "pounce", Base] : BellyUp ? ["belly", "bellyRub", "rollBack", "idle"] : new[] { Base, "petHead" }).SelectMany(a => Of(a).Frames).Select(f => f.File);
+
     /// <summary>动作没写点击区时沿用同一姿势的点击区；睡着和翻身时姿势不同，不借用。</summary>
     public Zones? Zones => Action.Zones ?? (BellyUp ? Of("belly").Zones : Current is "sleep" or "rollBack" ? null : Of("idle").Zones);
 

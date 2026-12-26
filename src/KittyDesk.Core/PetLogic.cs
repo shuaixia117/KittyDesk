@@ -22,6 +22,9 @@ public sealed class PetManifest
     public static readonly string[] KnownActions =
         ["idle", "blink", "ear", "tail", "lookUp", "petHead", "stretch", "paw", "sleep", "lieDown", "belly", "bellyRub", "rollBack", "watch", "crouch", "pounce", "carry"];
 
+    /// <summary>待机时耳尖在画布里的高度。有脚底锚点就直接推算，没有才估计。</summary>
+    public double HeadTop => Anchor.Y > 0 ? Math.Clamp(Anchor.Y - BodyHeight, 0, CanvasHeight) : (CanvasHeight - BodyHeight) * .65;
+
     /// <summary>缺动作时的替代，最后都落到 idle。</summary>
     public string Resolve(string action)
     {
@@ -39,7 +42,7 @@ public sealed class PetManifest
         m.Dir = Path.GetFullPath(dir);
         // 手写的清单可能留空，统一成空集合，后面不用处处判断。
         m.Actions = (m.Actions ?? []).Where(x => x.Value is not null).ToDictionary(); m.Name ??= ""; m.Facing ??= ""; m.Anchor ??= new();
-        foreach (var a in m.Actions.Values) a.Frames = [.. (a.Frames ?? []).Where(f => f is not null && !string.IsNullOrWhiteSpace(f.File))];
+        foreach (var a in m.Actions.Values) { a.Frames ??= []; a.Drop(f => f is null || string.IsNullOrWhiteSpace(f.File)); }
         return m;
     }
 
@@ -55,7 +58,7 @@ public sealed class PetManifest
             if (!KnownActions.Contains(id)) warn.Add($"{id}：不认识的动作名，不会被用到。");
             if (a.Frames.Count == 0 && a.Pattern is { } pat && a.Count > 0)
                 for (var i = 0; i < Math.Min(a.Count, 600); i++) a.Frames.Add(new() { File = pat.Replace("{n}", i.ToString("000")), Ms = a.FrameMs });
-            a.Frames.RemoveAll(f =>
+            a.Drop(f =>
             {
                 string full; try { full = Path.GetFullPath(Path.Combine(Dir, f.File)); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { err.Add($"{id}：有一帧的文件名无效。"); return true; }
                 // 清单里的路径不能跑出素材目录。
@@ -87,6 +90,14 @@ public sealed class PetAction
     /// <summary>pounce：爪子碰到球的帧序号，从 0 开始。</summary>
     public int ContactFrame { get; set; }
     public Zones? Zones { get; set; }
+
+    /// <summary>去掉不能用的帧。触球序号跟着前移，仍指向原来那张图；那张图本身没了就用它后面的一张。</summary>
+    public void Drop(Predicate<PetFrame> bad)
+    {
+        int i = 0, before = 0; var contact = ContactFrame;
+        Frames.RemoveAll(f => { var b = bad(f); if (b && i < contact) before++; i++; return b; });
+        ContactFrame = Math.Clamp(contact - before, 0, Math.Max(0, Frames.Count - 1));
+    }
 }
 
 public sealed class PetFrame { public string File { get; set; } = ""; public int Ms { get; set; } = 100; }

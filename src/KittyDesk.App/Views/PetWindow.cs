@@ -20,19 +20,19 @@ internal sealed class PetWindow : Window
     private readonly Image _img = new() { Stretch = Stretch.Fill, IsHitTestVisible = true };
     private readonly Canvas _letter;
     private readonly DispatcherTimer _timer = new(DispatcherPriority.Render); private readonly Stopwatch _clock = Stopwatch.StartNew();
-    private readonly GestureRecognizer _g = new(); private readonly PetPlayer _p;
+    private readonly GestureRecognizer _g = new(); private readonly PetPlayer _p; private readonly FrameGate _gate = new();
     private readonly FrameCache<BitmapSource> _cache = new(FrameCache<BitmapSource>.DefaultBudget); private readonly FrameLoader<BitmapSource> _loader;
-    private readonly CrossFade _fade = new(); private BitmapSource? _to; private byte[]? _from, _toPx, _mix; private WriteableBitmap? _wb; private int _clip = -1; private bool _switching, _loading;
+    private readonly CrossFade _fade = new(); private BitmapSource? _to; private byte[]? _from, _toPx, _mix; private WriteableBitmap? _wb; private int _clip = -1, _shown = -1; private bool _switching, _loading;
     private PetManifest _m; private double _height = 140; private bool _dragging, _carrying; private Native.POINT _p0; private PxRect _r0;
 
     public event Action<Gesture>? Gestured; public event Action? Moved, DragEnded, MenuRequested, DragStarted; public event Action<double>? ResizeRequested;
-    /// <summary>动作名与帧序号，玩球时用来对上“爪子碰到球”的那一帧。</summary>
+    /// <summary>某一帧已经显示出来。玩球时用来对上“爪子碰到球”的那一帧。</summary>
     public event Action<string, int>? FrameShown;
 
     public PetManifest Manifest => _m;
     public double PixelsPerCanvas => Width / _m.CanvasWidth;
-    /// <summary>画布顶部的留白（逻辑像素），气泡据此贴近猫头。</summary>
-    public double HeadRoom => (_m.CanvasHeight - _m.BodyHeight) * .65 * PixelsPerCanvas;
+    /// <summary>窗口顶边到耳尖的距离（逻辑像素），气泡据此贴近猫头。</summary>
+    public double HeadRoom => _m.HeadTop * PixelsPerCanvas;
     public bool Playing { get => _p.Playing; set => _p.Playing = value; }
     public bool BellyUp => _p.BellyUp;
     public bool CanPlayBall => _p.CanPlayBall;
@@ -48,8 +48,8 @@ internal sealed class PetWindow : Window
         _letter = Envelope(); _letter.Visibility = Visibility.Collapsed;
         var c = new Grid(); c.Children.Add(_img); c.Children.Add(new Canvas { Children = { _letter } }); Content = c;
         Native.MakeFloating(this, true);
-        _p.FrameShown += (a, i) => FrameShown?.Invoke(a, i); _p.Changed += Render;
-        _loader.Loaded += (f, b) => { if (b is null) return; _cache.Put(f, b, (long)b.PixelWidth * b.PixelHeight * 4); Render(); }; // 坏帧：保留上一帧
+        _p.FrameShown += (a, i) => _gate.Due(a, i, _p.Serial); _gate.Presented += (a, i) => FrameShown?.Invoke(a, i); _p.Changed += Render;
+        _loader.Loaded += (f, b) => { if (b is not null) _cache.Put(f, b, (long)b.PixelWidth * b.PixelHeight * 4); Render(); }; // 坏帧：保留上一帧
         _timer.Tick += (_, _) => { _timer.Stop(); if (_p.NextDue <= Now()) _p.Tick(); else Render(); };
         IsVisibleChanged += (_, _) => { if (!IsVisible) _timer.Stop(); _p.SetActive(IsVisible); };
         DpiChanged += (_, _) => ResetFrames();
@@ -88,19 +88,19 @@ internal sealed class PetWindow : Window
     {
         _cache.Clear(); _fade.Cancel(); _from = null; _switching = false; _clip = -1;
         // 按实际显示大小解码，大图素材也不多占内存。
-        int w = Math.Clamp((int)Math.Ceiling(Width * VisualTreeHelper.GetDpi(this).DpiScaleX), 16, _m.CanvasWidth); var dir = _m.Dir;
-        _loader.Reset(f => { try { return Decode(Path.Combine(dir, f), w); } catch (Exception e) { Log.Error("frame", e); return null; } });
+        int w = Math.Clamp((int)Math.Ceiling(Width * VisualTreeHelper.GetDpi(this).DpiScaleX), 16, _m.CanvasWidth), h = Math.Max(1, (int)Math.Round((double)w * _m.CanvasHeight / _m.CanvasWidth)); var dir = _m.Dir;
+        _loader.Reset(f => { try { return Decode(Path.Combine(dir, f), w, h); } catch (Exception e) { Log.Error("frame", e); return null; } });
         Render();
     }
 
-    /// <summary>在后台线程运行。统一成预乘 alpha 的 32 位像素，淡化时可以直接混合。</summary>
-    private static BitmapSource Decode(string path, int width)
+    /// <summary>在后台线程运行。先取原尺寸的预乘 alpha 像素，再自己缩小，RGBA 和调色板图的结果一致。</summary>
+    private static BitmapSource Decode(string path, int w, int h)
     {
-        var bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.CreateOptions = BitmapCreateOptions.IgnoreImageCache | BitmapCreateOptions.IgnoreColorProfile;
-        bi.DecodePixelWidth = width; bi.UriSource = new Uri(path); bi.EndInit();
-        var c = new FormatConvertedBitmap(bi, PixelFormats.Pbgra32, null, 0); int stride = c.PixelWidth * 4, n = stride * c.PixelHeight; var px = ArrayPool<byte>.Shared.Rent(n);
-        try { c.CopyPixels(px, stride, 0); var b = BitmapSource.Create(c.PixelWidth, c.PixelHeight, 96, 96, PixelFormats.Pbgra32, null, px, stride); b.Freeze(); return b; }
-        finally { ArrayPool<byte>.Shared.Return(px); }
+        using var s = File.OpenRead(path); var f = BitmapDecoder.Create(s, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None).Frames[0];
+        var c = new FormatConvertedBitmap(f, PixelFormats.Pbgra32, null, 0); int sw = c.PixelWidth, sh = c.PixelHeight, n = sw * sh * 4; if (w > sw || h > sh) (w, h) = (sw, sh);
+        byte[] px = ArrayPool<byte>.Shared.Rent(n), small = ArrayPool<byte>.Shared.Rent(w * h * 4);
+        try { c.CopyPixels(px, sw * 4, 0); Pixels.Downscale(px, sw, sh, small, w, h); var b = BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, small, w * 4); b.Freeze(); return b; }
+        finally { ArrayPool<byte>.Shared.Return(px); ArrayPool<byte>.Shared.Return(small); }
     }
 
     /// <summary>导入检查用：以显示图片的同一套解码器完整打开一次。</summary>
@@ -113,19 +113,18 @@ internal sealed class PetWindow : Window
     private void Render()
     {
         if (_loading || !IsVisible) return; var act = _p.Action;
-        if (_clip != _p.Serial) { _clip = _p.Serial; _cache.Clip = [.. act.Frames.Select(f => f.File)]; _switching = true; }
-        _cache.Position = _p.Index;
-        if (_cache.Get(act.Frames[_p.Index].File) is { } b)
+        if (_clip != _p.Serial) { _clip = _p.Serial; _cache.Clip = [.. act.Frames.Select(f => f.File)]; _switching = true; _shown = -1; }
+        _cache.Position = _p.Index; if (_p.Index < _shown) _shown = -1; var file = act.Frames[_p.Index].File; // 序号变小说明循环又从头开始
+        if (_cache.Latest(_shown) is { Img: var b } now)
         {
             if (b != _to) { if (_switching && Snapshot(b)) _fade.Begin(Now(), _p.Reduced); _to = b; _toPx = null; }
-            _switching = false;
+            _switching = false; _shown = now.Index;
         }
         Compose(); PlaceLetter();
-        // 整段动作在后台备好；静息姿态和摸头随时会用到，有空位也一并准备。
-        if (_to is { } t) _loader.Request(_cache.Missing((long)t.PixelWidth * t.PixelHeight * 4, Likely())); else _loader.Request([act.Frames[_p.Index].File]);
-        Arm();
+        // 整段动作在后台备好；接下来可能用到的动作，有空位也一并准备。
+        if (_to is { } t) _loader.Request(_cache.Missing((long)t.PixelWidth * t.PixelHeight * 4, _p.Upcoming)); else _loader.Request([file]);
+        Arm(); if (_loader.IsBad(file)) _shown = _p.Index; if (_shown >= 0) _gate.OnScreen(_shown);
     }
-    private IEnumerable<string> Likely() => new[] { "idle", "petHead" }.SelectMany(a => _m.Actions[_m.Resolve(a)].Frames).Select(f => f.File);
 
     /// <summary>记下此刻屏幕上的画面作为淡化起点，淡化途中再次切换也不会跳。</summary>
     private bool Snapshot(BitmapSource next)

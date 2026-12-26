@@ -50,6 +50,13 @@ dotnet publish src/KittyDesk.App -c Release
 node tools/pet-studio/test_export.cjs tools/pet-studio/KittyDesk-2.5D.html tests/KittyDesk.Tests/fixtures/studio-export.zip
 ```
 
+要用自己电脑上的完整素材包跑同样的导入检查，先把 `KITTY_PACK` 设为含 `pet.json` 的文件夹。只读取，不复制进仓库：
+
+```bat
+set KITTY_PACK=D:\cat-pack
+dotnet test tests\KittyDesk.Tests -c Release
+```
+
 ## 测试用的启动参数
 
 | 参数 | 作用 |
@@ -67,5 +74,6 @@ node tools/pet-studio/test_export.cjs tools/pet-studio/KittyDesk-2.5D.html tests
 | `tests/KittyDesk.Tests` | 自动化测试 |
 | `assets/pets/placeholder` | 占位猫的帧和动作清单 |
 | `tools/placeholder-cat` | 绘制占位猫的脚本 |
+| `tools/pet-preview` | 离线预览素材包和检查清单的工具 |
 | `tools/pet-studio` | 素材工具（单个网页）和它的导出测试 |
 | `third_party` | 英文识别数据、VC++ 运行库和许可证 |
