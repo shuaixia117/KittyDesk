@@ -1,0 +1,31 @@
+english,chinese,context,note
+residual,残差,数值仿真,描述离散方程当前的不平衡程度
+scaled residuals,缩放残差,求解器,缩放方法以当前软件和设置为准
+continuity,连续性,求解器,在残差监视器中通常指连续性方程
+convergence,收敛,数值仿真,判断时同时核对关心的物理量
+convergence criteria,收敛判据,数值仿真,判定收敛所设置的条件
+boundary condition,边界条件,数值仿真,给定在计算域边界上的条件
+initial condition,初始条件,数值仿真,描述模拟开始时的状态
+pressure outlet,压力出口,流体仿真,一种出口边界条件
+gauge pressure,表压,流体仿真,需核对参考压力
+absolute pressure,绝对压力,流体仿真,以绝对真空为参考
+static pressure,静压,流体仿真,注意与总压区分
+total pressure,总压,流体仿真,也称滞止压力
+mass flow rate,质量流量,流体仿真,例如 kg/s
+mass flux,质量通量,流体仿真,单位面积上的质量流率
+pressure drop,压降,流体仿真,需明确上下游位置
+reversed flow,反向流动,流体仿真,在出口边界语境常译为回流
+backflow,回流,流体仿真,通常需结合边界及流动方向判断
+time step size,时间步长,瞬态计算,一次时间推进的间隔
+under-relaxation factor,欠松弛因子,数值仿真,控制迭代更新幅度
+mesh independence,网格无关性,论文,考察进一步加密网格对关注结果的影响
+mesh refinement,网格加密,数值仿真,局部或全局增加网格分辨率
+boundary layer,边界层,流体力学,常见于近壁区域
+heat flux,热流密度,传热学,常用单位 W/m²
+heat transfer coefficient,传热系数,传热学,根据语境区分对流与总传热系数
+specific enthalpy,比焓,热力学,单位质量的焓
+uncertainty,不确定度,实验测量,其他语境可译为不确定性
+standard deviation,标准差,统计,区别于标准误
+statistically significant,具有统计学显著性,论文,注意否定词和判定标准
+consistent with,与……一致,论文,保留原文证据强度
+may be attributed to,可能归因于,论文,保留推测语气

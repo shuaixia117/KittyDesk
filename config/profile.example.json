@@ -1,0 +1,93 @@
+{
+  "version": 1,
+  "appName": "小猫来接班",
+  "catName": "小猫",
+  "nickname": "",
+  "signature": "",
+  "firstMeeting": "你好呀，今天轮到我来陪你。摸摸我的头试试？",
+  "pet": {
+    "heightDip": 140,
+    "soundEnabled": false,
+    "reducedMotion": "system",
+    "startWithWindows": false
+  },
+  "shortcuts": {
+    "capture": "Ctrl+Alt+S",
+    "translate": "Ctrl+Alt+T"
+  },
+  "reminderDefaults": {
+    "timeZone": "system",
+    "snoozeMinutes": 10,
+    "skipAfterMinutes": 30,
+    "days": [1, 2, 3, 4, 5, 6, 7]
+  },
+  "reminders": [
+    {
+      "id": "lunch",
+      "label": "午饭",
+      "time": "12:00",
+      "enabled": true,
+      "action": "stretch",
+      "messages": [
+        "到饭点啦。今天中午想吃什么？",
+        "我去看看我的碗，你也去找点好吃的吧。"
+      ]
+    },
+    {
+      "id": "break",
+      "label": "下午歇一歇",
+      "time": "15:30",
+      "enabled": true,
+      "action": "paw",
+      "messages": [
+        "我刚睡醒。陪我一起伸个懒腰吧。",
+        "要不要接杯水？回来再摸摸我。"
+      ]
+    },
+    {
+      "id": "dinner",
+      "label": "晚饭",
+      "time": "18:00",
+      "enabled": true,
+      "action": "lookUp",
+      "messages": [
+        "晚饭时间到。给自己挑点喜欢的吧。",
+        "今天也辛苦啦，先去吃口热乎的。"
+      ]
+    },
+    {
+      "id": "goodnight",
+      "label": "回宿舍休息",
+      "time": "22:30",
+      "enabled": true,
+      "action": "goodnightNote",
+      "messages": [
+        "今天先到这里？明天从哪儿接着做，我帮你记。",
+        "我困啦，想跟你一起回宿舍。要留张便签吗？"
+      ]
+    },
+    {
+      "id": "personal",
+      "label": "自定义补品提醒",
+      "time": null,
+      "enabled": false,
+      "action": "lookUp",
+      "messages": []
+    }
+  ],
+  "morningNote": "早呀，昨天交给我的小纸条还在。",
+  "lettersEnabled": false,
+  "letterExamples": [
+    "本来想把我也缩小一点，放在你桌上。它说地方只够一只猫。",
+    "写这句话的时候，我在想你第一次发现这个小机关的表情。",
+    "下次见面，想和你慢悠悠地吃顿饭。"
+  ],
+  "letters": [],
+  "translation": {
+    "defaultMode": "paper",
+    "lookupGlossaryFirst": true,
+    "localModelEnabled": false,
+    "localModel": null,
+    "cloudEnabled": false
+  }
+}
