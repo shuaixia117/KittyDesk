@@ -5,6 +5,8 @@ public class DesktopPetTests : TempDir
     private static readonly MonitorInfo Main = new("A", new(0, 0, 1920, 1080), new(0, 0, 1920, 1040), 1, true);
     private static readonly MonitorInfo LeftHi = new("B", new(-2880, -200, 2880, 1620), new(-2880, -200, 2880, 1560), 1.5, false);
 
+    private static readonly Foot Full = new(.5, 1);
+
     [Fact] public void 截图恢复之前的状态()
     {
         var s = new SurfaceState(); s.Capturing = true; Assert.False(s.PetVisible || s.CanNotify); s.Capturing = false; Assert.True(s.PetVisible);
@@ -19,10 +21,10 @@ public class DesktopPetTests : TempDir
     }
     [Fact] public void 位置_负坐标屏记住_拔掉副屏回主屏()
     {
-        var w = new PxRect(-2000, 500, 300, 210); var p = ScreenMath.Remember(w, [Main, LeftHi]); Assert.Equal("B", p.Monitor);
-        Assert.Equal(w, ScreenMath.Restore(p, 300, 210, [Main, LeftHi]));
-        var r = ScreenMath.Restore(p, 200, 140, [Main]); Assert.True(Main.Work.Overlap(r) == 200 * 140);
-        Assert.Equal(new PxRect(-1500, 500, 300, 210), ScreenMath.Restore(p, 300, 210, [Main, LeftHi with { Bounds = new(-2380, -200, 2380, 1620), Work = new(-2380, -200, 2380, 1560) }]));
+        var w = new PxRect(-2000, 500, 300, 210); var p = ScreenMath.Remember(w, [Main, LeftHi], Full); Assert.Equal("B", p.Monitor);
+        Assert.Equal(w, ScreenMath.Restore(p, 300, 210, [Main, LeftHi], Full));
+        var r = ScreenMath.Restore(p, 200, 140, [Main], Full); Assert.True(Main.Work.Overlap(r) == 200 * 140);
+        Assert.Equal(new PxRect(-1500, 500, 300, 210), ScreenMath.Restore(p, 300, 210, [Main, LeftHi with { Bounds = new(-2380, -200, 2380, 1620), Work = new(-2380, -200, 2380, 1560) }], Full));
     }
     [Fact] public void 靠边吸附与卡片翻转()
     {

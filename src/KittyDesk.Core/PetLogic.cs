@@ -18,12 +18,17 @@ public sealed class PetManifest
     public Pt Anchor { get; set; } = new();
     public Dictionary<string, PetAction> Actions { get; set; } = [];
     [JsonIgnore] public string Dir { get; set; } = "";
+    /// <summary>最近一次检查中跳过和停用的记录，写进日志用。只含动作名和包内的相对路径。</summary>
+    [JsonIgnore] public List<string> Log { get; } = [];
 
     public static readonly string[] KnownActions =
         ["idle", "blink", "ear", "tail", "lookUp", "petHead", "stretch", "paw", "sleep", "lieDown", "belly", "bellyRub", "rollBack", "watch", "crouch", "pounce", "carry"];
 
     /// <summary>待机时耳尖在画布里的高度。有脚底锚点就直接推算，没有才估计。</summary>
     public double HeadTop => Anchor.Y > 0 ? Math.Clamp(Anchor.Y - BodyHeight, 0, CanvasHeight) : (CanvasHeight - BodyHeight) * .65;
+
+    /// <summary>脚底锚点在画布中的比例位置。没写锚点就取画布底边中点。</summary>
+    [JsonIgnore] public Foot Foot => new(Anchor.X > 0 && Anchor.X < CanvasWidth ? Anchor.X / CanvasWidth : .5, Anchor.Y > 0 ? Math.Min(1, Anchor.Y / CanvasHeight) : 1);
 
     /// <summary>缺动作时的替代，最后都落到 idle。</summary>
     public string Resolve(string action)
@@ -42,37 +47,71 @@ public sealed class PetManifest
         m.Dir = Path.GetFullPath(dir);
         // 手写的清单可能留空，统一成空集合，后面不用处处判断。
         m.Actions = (m.Actions ?? []).Where(x => x.Value is not null).ToDictionary(); m.Name ??= ""; m.Facing ??= ""; m.Anchor ??= new();
-        foreach (var a in m.Actions.Values) { a.Frames ??= []; a.Drop(f => f is null || string.IsNullOrWhiteSpace(f.File)); }
+        foreach (var a in m.Actions.Values) a.Frames ??= [];
         return m;
     }
 
-    /// <summary>返回必须修正的错误和仅供参考的提醒，同时把缺失的帧剔除。</summary>
+    /// <summary>
+    /// 返回必须修正的错误和供参考的提醒，同时把不能用的帧剔除。缺帧分三级：少量时跳过；缺得多或缺触球帧时停用这个动作，
+    /// 由 <see cref="Resolve"/> 退回替代动作或待机；待机本身不能用时整包作废。可以重复调用，每次都从清单原样算起。
+    /// </summary>
     public (List<string> Errors, List<string> Warnings) Validate()
     {
-        var err = new List<string>(); var warn = new List<string>();
+        var err = new List<string>(); var other = new List<string>(); var skipped = new List<string>(); var off = new List<(string Id, PetAction A, string Files)>(); Log.Clear();
         if (CanvasWidth is < 32 or > 4096 || CanvasHeight is < 32 or > 4096) err.Add("canvasWidth / canvasHeight 应在 32 到 4096 之间。");
         if (BodyHeight <= 0 || BodyHeight > CanvasHeight) BodyHeight = CanvasHeight;
         if (Facing is not ("left" or "right")) err.Add("facing 只能是 left 或 right。");
         foreach (var (id, a) in Actions)
         {
-            if (!KnownActions.Contains(id)) warn.Add($"{id}：不认识的动作名，不会被用到。");
-            if (a.Frames.Count == 0 && a.Pattern is { } pat && a.Count > 0)
-                for (var i = 0; i < Math.Min(a.Count, 600); i++) a.Frames.Add(new() { File = pat.Replace("{n}", i.ToString("000")), Ms = a.FrameMs });
-            a.Drop(f =>
+            if (!KnownActions.Contains(id)) other.Add($"{id}：不认识的动作名，不会被用到。");
+            var (loss, gone) = a.Sift(id == "pounce", f =>
             {
-                string full; try { full = Path.GetFullPath(Path.Combine(Dir, f.File)); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { err.Add($"{id}：有一帧的文件名无效。"); return true; }
+                string full; try { full = Path.GetFullPath(Path.Combine(Dir, f.File)); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { err.Add($"{id}：有一帧的文件名无效。"); return false; }
                 // 清单里的路径不能跑出素材目录。
-                if (!full.StartsWith(Dir + Path.DirectorySeparatorChar, StringComparison.Ordinal)) { err.Add($"{id}：{f.File} 指向素材目录之外。"); return true; }
-                if (File.Exists(full)) return false;
-                warn.Add($"{id}：缺少 {f.File}，已跳过。"); return true;
+                if (!full.StartsWith(Dir + Path.DirectorySeparatorChar, StringComparison.Ordinal)) { err.Add($"{id}：{f.File} 指向素材目录之外。"); return false; }
+                return File.Exists(full);
             });
             foreach (var f in a.Frames) f.Ms = Math.Clamp(f.Ms, 16, 60000);
-            if (a.Next is { } n && !Actions.ContainsKey(n)) warn.Add($"{id}：结束动作 {n} 不存在，改为 idle。");
+            if (a.Next is { } n && !Actions.ContainsKey(n)) other.Add($"{id}：结束动作 {n} 不存在，改为 idle。");
+            if (loss.Missing == 0 && !loss.Severe) continue;
+            var files = gone.Count == 0 ? "" : string.Join("、", gone.Take(5)) + (gone.Count > 5 ? $" 等 {gone.Count} 张" : "");
+            if (!loss.Severe) { var t = $"缺 {loss.Missing}/{loss.Total} 帧，已跳过：{files}"; skipped.Add($"{id}：{t}"); Log.Add($"跳过 {id}：{t}"); }
+            else if (id == "idle") err.Add($"idle：{a.Disabled}。待机是所有动作的退路，不能停用，整包不能用。缺少：{files}");
+            else off.Add((id, a, files));
         }
-        if (!Has("idle")) err.Add("至少要有 idle（趴着等她）这个动作。");
-        else if (Actions["idle"].Zones?.Head is not { W: > 0, H: > 0 }) warn.Add("idle：没有头部点击区（zones.head），点头不会有反应。");
-        foreach (var k in KnownActions) if (!Has(k)) warn.Add(Resolve(k) == "idle" ? $"{k}：还没有素材，暂时不会出现。" : $"{k}：还没有素材，会用“{Resolve(k)}”代替。");
+        if (!Has("idle")) { if (!Actions.TryGetValue("idle", out var i) || i.Disabled is null) err.Add("至少要有 idle（趴着等她）这个动作。"); }
+        else if (Actions["idle"].Zones?.Head is not { W: > 0, H: > 0 }) other.Add("idle：没有头部点击区（zones.head），点头不会有反应。");
+        var warn = new List<string>();
+        foreach (var (id, a, files) in off)
+        {
+            var then = id == "pounce" ? "暂时不能玩球" : Resolve(id) is var r && r == "idle" ? "暂时没有反应" : $"暂用“{r}”代替"; var tail = files == "" ? "" : $"缺少：{files}";
+            warn.Add($"{id}：{a.Disabled}，已停用，{then}。{tail}"); Log.Add($"停用 {id}：{a.Disabled}，{then}。{tail}");
+        }
+        warn.AddRange(skipped); warn.AddRange(other);
+        foreach (var k in KnownActions) if (!Has(k) && !(Actions.TryGetValue(k, out var x) && x.Disabled is not null)) warn.Add(Resolve(k) == "idle" ? $"{k}：还没有素材，暂时不会出现。" : $"{k}：还没有素材，会用“{Resolve(k)}”代替。");
         return (err, warn);
+    }
+}
+
+/// <summary>窗口里脚底锚点的位置，按窗口宽高的比例。与缩放、体型无关。</summary>
+public readonly record struct Foot(double X, double Y);
+
+/// <summary>一个动作缺帧的程度。分级的界线都在这里。</summary>
+public sealed record FrameLoss(int Total, int Missing, int Longest, bool KeyMissing)
+{
+    /// <summary>连续缺到这么多帧还能跳过。按每帧约 50 毫秒算是 0.15 秒，与切换淡化相当；再长就是明显的跳变。</summary>
+    public const int MaxRun = 3;
+    /// <summary>合计最多缺这个比例。帧数很少的动作至少容许缺一帧。</summary>
+    public const double MaxShare = .2;
+    public bool Severe => KeyMissing || Total > 0 && (Missing == Total || Longest > MaxRun || Missing > Math.Max(1, (int)(Total * MaxShare)));
+
+    /// <param name="loop">循环动作首尾相接，跨过接缝的缺口也算连续。</param>
+    /// <param name="key">缺了就不能用的帧，没有则为空。</param>
+    public static FrameLoss Of(IReadOnlyList<bool> ok, bool loop, int? key)
+    {
+        int n = ok.Count, run = 0, longest = 0;
+        for (var i = 0; i < (loop ? n * 2 : n); i++) { run = ok[i % n] ? 0 : run + 1; longest = Math.Max(longest, run); }
+        return new(n, ok.Count(x => !x), Math.Min(longest, n), key is { } k && n > 0 && (k < 0 || k >= n || !ok[k]));
     }
 }
 
@@ -91,12 +130,26 @@ public sealed class PetAction
     public int ContactFrame { get; set; }
     public Zones? Zones { get; set; }
 
-    /// <summary>去掉不能用的帧。触球序号跟着前移，仍指向原来那张图；那张图本身没了就用它后面的一张。</summary>
-    public void Drop(Predicate<PetFrame> bad)
+    /// <summary>因缺帧被停用的原因，为空表示没有停用。</summary>
+    [JsonIgnore] public string? Disabled { get; private set; }
+    /// <summary>清单里写了、文件也在的帧，包括已停用动作的。导入时全部带走，原因日后仍查得到。</summary>
+    [JsonIgnore] public IReadOnlyList<PetFrame> Present { get; private set; } = [];
+    private List<PetFrame?>? _listed; private int _contact;
+
+    /// <summary>核对每一帧，只留能用的。触球序号跟着前移，仍指向原来那张图。</summary>
+    internal (FrameLoss Loss, List<string> Gone) Sift(bool hasContact, Func<PetFrame, bool> exists)
     {
-        int i = 0, before = 0; var contact = ContactFrame;
-        Frames.RemoveAll(f => { var b = bad(f); if (b && i < contact) before++; i++; return b; });
-        ContactFrame = Math.Clamp(contact - before, 0, Math.Max(0, Frames.Count - 1));
+        if (_listed is null)
+        {
+            if (Frames.Count == 0 && Pattern is { } p && Count > 0) for (var i = 0; i < Math.Min(Count, 600); i++) Frames.Add(new() { File = p.Replace("{n}", i.ToString("000")), Ms = FrameMs });
+            _listed = [.. Frames]; _contact = ContactFrame;
+        }
+        var ok = _listed.Select(f => f is not null && !string.IsNullOrWhiteSpace(f.File) && exists(f)).ToList(); var loss = FrameLoss.Of(ok, Loop, hasContact ? _contact : null);
+        var gone = _listed.Where((_, i) => !ok[i]).Select(f => string.IsNullOrWhiteSpace(f?.File) ? "（空条目）" : f.File).Distinct().ToList();
+        Present = [.. _listed.Where((_, i) => ok[i])!]; Frames = loss.Severe ? [] : [.. Present]; Disabled = null; ContactFrame = _contact;
+        if (loss.Severe) Disabled = (!loss.KeyMissing ? "" : _contact < 0 || _contact >= loss.Total ? $"触球帧 contactFrame={_contact} 不在 0 到 {loss.Total - 1} 之间，" : $"触球帧 {_listed[_contact]?.File ?? "（空条目）"} 缺失，") + $"缺 {loss.Missing}/{loss.Total} 帧、最长连续 {loss.Longest} 帧";
+        else if (hasContact) ContactFrame = ok.Take(_contact).Count(x => x);
+        return (loss, gone);
     }
 }
 

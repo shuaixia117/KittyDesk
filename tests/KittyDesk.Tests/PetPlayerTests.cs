@@ -74,6 +74,16 @@ public class PetPlayerTests
     { var p = Player(Pack(("petHead", Act(40, ms: 42)))); p.Interact("petHead"); var t0 = _now; while (p.Current == "petHead") { _now = p.NextDue!.Value + 10; p.Tick(); } Assert.InRange(_now - t0, 1680, 1720); }
     [Fact] public void 减少动态_只切代表姿势_待机不计时()
     { var p = Player(Pack(("petHead", Act(10))), true); Assert.Null(p.NextDue); Assert.True(p.Interact("petHead")); Assert.Equal(5, p.Index); Run(p, 1200); Assert.Equal("idle", p.Current); Assert.Null(p.NextDue); }
+    [Fact] public void 减少动态_侧躺直接到露肚子_翻回直接到待机()
+    {
+        var p = Player(Pack(("lieDown", Act(9)), ("belly", Act(4, true)), ("bellyRub", Act(8)), ("rollBack", Act(9))), true); _shown.Clear();
+        p.RevealBelly(); Assert.Equal(("belly", 0, true), (p.Current, p.Index, p.BellyUp)); Run(p, 3000); Assert.Equal(("belly", 0), (p.Current, p.Index));
+        p.EndBelly(); Assert.Equal(("idle", 0, false), (p.Current, p.Index, p.BellyUp)); Assert.DoesNotContain(_shown, x => x.A is "lieDown" or "rollBack");
+        p.RevealBelly(); Run(p, 13000); Assert.Equal(("idle", false), (p.Current, p.BellyUp)); Assert.DoesNotContain(_shown, x => x.A is "lieDown" or "rollBack");
+    }
+    [Theory, InlineData("lieDown"), InlineData("rollBack")]
+    public void 减少动态_预览侧躺和翻回时停在最后一帧(string a)
+    { var p = Player(Pack((a, Act(9)), ("belly", Act(4, true))), true); p.Preview(a); Assert.Equal((a, 8), (p.Current, p.Index)); Run(p, 1200); Assert.Equal("idle", p.Current); }
     [Fact] public void 隐藏后停止计时_恢复后回到待机()
     { var p = Player(Pack(("petHead", Act(10)))); p.Interact("petHead"); p.SetActive(false); Assert.Null(p.NextDue); Assert.False(p.Interact("petHead")); p.SetActive(true); Assert.Equal("idle", p.Current); Assert.NotNull(p.NextDue); }
     [Fact] public void 动作没写点击区时沿用待机的_侧躺除外()

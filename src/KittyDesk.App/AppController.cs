@@ -41,7 +41,7 @@ internal sealed class AppController : IDisposable
         _pet.MenuRequested += OpenMenu; _pet.ResizeRequested += d => { Profile.Pet.HeightDip = Math.Clamp(Profile.Pet.HeightDip + d, PetSettings.MinHeight, PetSettings.MaxHeight); ResizePet(); SaveProfile(); };
 
         _host = new(instance); _host.Command += Execute; _host.TrayMenu += OpenMenu; _host.TrayClick += () => Execute(AppCommand.Show);
-        _host.DisplayChanged += OnDisplayChanged; _host.SettingChanged += () => { Ui.ApplyTheme(); ApplyMood(); };
+        _host.DisplayChanged += OnDisplayChanged; _host.WorkAreaChanged += Reseat; _pet.ScaleChanged += Reseat; _host.SettingChanged += () => { Ui.ApplyTheme(); ApplyMood(); };
         using (var s = Application.GetResourceStream(new Uri("pack://application:,,,/kitty.ico")).Stream) { using var ms = new MemoryStream(); s.CopyTo(ms); _host.ShowTray(ms.ToArray(), Tip); }
 
         _surface.UserHidden = Profile.Pet.Hidden;
@@ -104,7 +104,7 @@ internal sealed class AppController : IDisposable
     private void ApplySurface()
     {
         if (!_surface.PetVisible) _play?.Stop();
-        if (_surface.PetVisible && !_pet.IsVisible) { _pet.Show(); Native.SetWindowPos(Native.Handle(_pet), Native.HWND_TOPMOST, 0, 0, 0, 0, 0x13); ApplyMood(); }
+        if (_surface.PetVisible && !_pet.IsVisible) { _pet.Show(); PlacePet(); Native.SetWindowPos(Native.Handle(_pet), Native.HWND_TOPMOST, 0, 0, 0, 0, 0x13); ApplyMood(); }
         else if (!_surface.PetVisible && _pet.IsVisible) _pet.Hide();
         _host.SetTip(Tip);
     }
@@ -132,22 +132,34 @@ internal sealed class AppController : IDisposable
 
     // ---------- 猫 ----------
     private PxRect PetSize() { var m = Native.Monitors(); var p = Profile.Pet.Placement; var s = (m.FirstOrDefault(x => x.Id == p?.Monitor) ?? m.FirstOrDefault(x => x.Primary) ?? m[0]).Scale; return new(0, 0, (int)(_pet.Width * s), (int)(_pet.Height * s)); }
-    private void PlacePet() { var z = PetSize(); var r = ScreenMath.Restore(Profile.Pet.Placement, z.W, z.H, Native.Monitors()); Native.Move(_pet, r.X, r.Y); }
-
-    /// <summary>缩放时脚底位置不动。</summary>
-    private void ResizePet()
+    /// <summary>先按估计的大小放，窗口可见后再按实际大小校正一次：移到另一块屏幕时缩放可能跟着变。</summary>
+    private void PlacePet()
     {
-        var old = Native.Rect(_pet); _play?.Stop(); _pet.Resize(Profile.Pet.HeightDip); if (!_pet.IsVisible) return;
+        var z = PetSize();
+        for (var i = 0; i < 2; i++)
+        {
+            var r = ScreenMath.Restore(Profile.Pet.Placement, z.W, z.H, Native.Monitors(), _pet.Manifest.Foot); Native.Move(_pet, r.X, r.Y);
+            if (!_pet.IsVisible) return; _pet.UpdateLayout(); z = Native.Rect(_pet);
+        }
+    }
+    /// <summary>任务栏或系统缩放变了：等窗口调整完再按脚底重新放。拖动和玩球途中不动，结束时自然会归位。</summary>
+    private void Reseat() => _pet.Dispatcher.BeginInvoke(() => { if (_play is null && !_pet.Dragging) { PlacePet(); _bubble.Follow(); } }, DispatcherPriority.Background);
+
+    /// <summary>改大小或换素材，脚底锚点不动。</summary>
+    private void ResizePet(PetManifest? next = null)
+    {
+        _play?.Stop(); var old = Native.Rect(_pet); var foot = _pet.Manifest.Foot;
+        if (next is not null) _pet.SetManifest(next); _pet.Resize(Profile.Pet.HeightDip); if (!_pet.IsVisible) return;
         _pet.UpdateLayout(); var r = Native.Rect(_pet); var m = ScreenMath.MonitorOf(old, Native.Monitors()); if (m is null) return;
-        r = ScreenMath.Clamp(r with { X = old.X + (old.W - r.W) / 2, Y = old.Bottom - r.H }, m.Work); Native.Move(_pet, r.X, r.Y); RememberPlace(); _bubble.Follow();
+        r = ScreenMath.KeepFoot(old, foot, r.W, r.H, _pet.Manifest.Foot, m); Native.Move(_pet, r.X, r.Y); RememberPlace(); _bubble.Follow();
     }
     private void OnDragEnded()
     {
         var ms = Native.Monitors(); var r = Native.Rect(_pet);
-        if (ScreenMath.MonitorOf(r, ms) is { } m) { r = ScreenMath.Clamp(ScreenMath.Snap(r, m.Work, (int)(16 * m.Scale)), m.Work); Native.Move(_pet, r.X, r.Y); }
+        if (ScreenMath.MonitorOf(r, ms) is { } m) { r = ScreenMath.Settle(r, m, _pet.Manifest.Foot); Native.Move(_pet, r.X, r.Y); }
         RememberPlace(); SaveProfile(); _bubble.Follow();
     }
-    private void RememberPlace() => Profile.Pet.Placement = ScreenMath.Remember(Native.Rect(_pet), Native.Monitors());
+    private void RememberPlace() => Profile.Pet.Placement = ScreenMath.Remember(Native.Rect(_pet), Native.Monitors(), _pet.Manifest.Foot);
 
     private void OnGesture(Gesture g)
     {
@@ -337,8 +349,7 @@ internal sealed class AppController : IDisposable
         var pet = !skin ? null : p.Pet.SkinId is { } id ? TryLoadPet(SkinDir(id)) : LoadPet(null);
         if (skin && pet is null) { p.Pet.SkinId = Profile.Pet.SkinId; Say("新素材读不出来，先继续用现在的猫。", 8); }
         Profile = p; SaveProfile(); Autostart.Set(p.Pet.StartWithWindows);
-        if (pet is not null) _pet.SetManifest(pet);
-        if (size) ResizePet();
+        if (size) ResizePet(pet);
         ApplyMood(); _host.SetTip(Tip);
         return ApplyHotkeys();
     }
@@ -360,7 +371,10 @@ internal sealed class AppController : IDisposable
     private PetManifest LoadPet(string? skin)
     {
         foreach (var dir in new[] { skin is null ? null : SkinDir(skin), Path.Combine(AppContext.BaseDirectory, "pets", "gift"), BuiltInPet })
-            if (dir is not null && TryLoadPet(dir) is { } m) return m;
+        {
+            if (dir is null) continue; if (TryLoadPet(dir) is { } m) return m;
+            if (Directory.Exists(dir)) Log.Info("pet-load 上面这套素材没有启用，改用下一套");
+        }
         throw new FileNotFoundException("pets/placeholder");
     }
     private string SkinDir(string id) => Path.Combine(_store.PetsDir, Path.GetFileName(id));
@@ -368,8 +382,12 @@ internal sealed class AppController : IDisposable
     private static PetManifest? TryLoadPet(string dir)
     {
         if (!File.Exists(Path.Combine(dir, "pet.json"))) return null;
-        try { var m = PetManifest.Load(dir); if (PetImport.IsUsable(m)) return m; Log.Info("pet-invalid"); }
-        catch (Exception e) { Log.Error("pet-load", e); }
+        try
+        {
+            var m = PetManifest.Load(dir); var why = PetImport.WhyUnusable(m); foreach (var l in m.Log) Log.Info("pet-load " + l);
+            if (why is null) return m; Log.Info("pet-load 拒绝：" + why);
+        }
+        catch (Exception e) { Log.Info("pet-load 拒绝：" + PetImport.Explain(e)); Log.Error("pet-load", e); }
         return null;
     }
     public void PreviewAction(string a) { _play?.Stop(); _pet.EndBelly(); _pet.Preview(a); }

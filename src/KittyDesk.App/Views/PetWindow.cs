@@ -25,7 +25,7 @@ internal sealed class PetWindow : Window
     private readonly CrossFade _fade = new(); private BitmapSource? _to; private byte[]? _from, _toPx, _mix; private WriteableBitmap? _wb; private int _clip = -1, _shown = -1; private bool _switching, _loading;
     private PetManifest _m; private double _height = 140; private bool _dragging, _carrying; private Native.POINT _p0; private PxRect _r0;
 
-    public event Action<Gesture>? Gestured; public event Action? Moved, DragEnded, MenuRequested, DragStarted; public event Action<double>? ResizeRequested;
+    public event Action<Gesture>? Gestured; public event Action? Moved, DragEnded, MenuRequested, DragStarted, ScaleChanged; public event Action<double>? ResizeRequested;
     /// <summary>某一帧已经显示出来。玩球时用来对上“爪子碰到球”的那一帧。</summary>
     public event Action<string, int>? FrameShown;
 
@@ -35,6 +35,7 @@ internal sealed class PetWindow : Window
     public double HeadRoom => _m.HeadTop * PixelsPerCanvas;
     public bool Playing { get => _p.Playing; set => _p.Playing = value; }
     public bool BellyUp => _p.BellyUp;
+    public bool Dragging => _dragging;
     public bool CanPlayBall => _p.CanPlayBall;
 
     public PetWindow(PetManifest m)
@@ -52,7 +53,7 @@ internal sealed class PetWindow : Window
         _loader.Loaded += (f, b) => { if (b is not null) _cache.Put(f, b, (long)b.PixelWidth * b.PixelHeight * 4); Render(); }; // 坏帧：保留上一帧
         _timer.Tick += (_, _) => { _timer.Stop(); if (_p.NextDue <= Now()) _p.Tick(); else Render(); };
         IsVisibleChanged += (_, _) => { if (!IsVisible) _timer.Stop(); _p.SetActive(IsVisible); };
-        DpiChanged += (_, _) => ResetFrames();
+        DpiChanged += (_, _) => { ResetFrames(); ScaleChanged?.Invoke(); };
         Closed += (_, _) => { _timer.Stop(); _loader.Dispose(); };
         MouseMove += OnMove; MouseLeftButtonDown += OnDown; MouseLeftButtonUp += OnUp;
         MouseRightButtonUp += (_, e) => { e.Handled = true; _g.Cancel(); MenuRequested?.Invoke(); };
@@ -89,7 +90,7 @@ internal sealed class PetWindow : Window
         _cache.Clear(); _fade.Cancel(); _from = null; _switching = false; _clip = -1;
         // 按实际显示大小解码，大图素材也不多占内存。
         int w = Math.Clamp((int)Math.Ceiling(Width * VisualTreeHelper.GetDpi(this).DpiScaleX), 16, _m.CanvasWidth), h = Math.Max(1, (int)Math.Round((double)w * _m.CanvasHeight / _m.CanvasWidth)); var dir = _m.Dir;
-        _loader.Reset(f => { try { return Decode(Path.Combine(dir, f), w, h); } catch (Exception e) { Log.Error("frame", e); return null; } });
+        _loader.Reset(f => { try { return Decode(Path.Combine(dir, f), w, h); } catch (Exception e) { Log.Error("frame " + f, e); return null; } });
         Render();
     }
 

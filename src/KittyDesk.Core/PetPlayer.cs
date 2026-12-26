@@ -91,18 +91,20 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
     /// <summary>设置页预览：循环动作持续播放，直到点“回到平时”。</summary>
     public void Preview(string name) { var a = _m.Resolve(name); if (a == "idle") Rest(); else if (_m.Actions[a].Loop) Sustain(a); else Once(a, Rest); }
 
+    /// <summary>侧躺露肚子。减少动态时不播翻身，直接换成露肚子的姿态；翻回同理。</summary>
     public void RevealBelly()
     {
         if (!_active || BellyUp || Turning || _m.Resolve("belly") == "idle") return;
-        BellyUp = true; _bellyDue = clock() + BellyMs; Once("lieDown", () => Sustain("belly"));
+        BellyUp = true; _bellyDue = clock() + BellyMs; if (Reduced) Sustain("belly"); else Once("lieDown", () => Sustain("belly"));
     }
 
-    public void EndBelly() { if (!BellyUp) return; BellyUp = false; _bellyDue = null; Once("rollBack", Rest); }
+    public void EndBelly() { if (!BellyUp) return; BellyUp = false; _bellyDue = null; if (Reduced) Rest(); else Once("rollBack", Rest); }
 
     private void Start(string resolved, bool sustain, Action? done)
     {
         Current = resolved; Action = _m.Actions[resolved]; _sustain = sustain; _done = done; _frameDue = _restDue = null;
-        Index = Reduced && !sustain ? Action.Frames.Count / 2 : 0; // 减少动态：只切到代表姿势，停一下就回去
+        // 减少动态：只切到代表姿势，停一下就回去。翻身的中间帧不是能停住的姿势，用最后一帧。
+        Index = !Reduced || sustain ? 0 : resolved is "lieDown" or "rollBack" ? Action.Frames.Count - 1 : Action.Frames.Count / 2;
         var s = ++Serial; Show(); if (s != Serial) return;
         Schedule(clock()); Changed?.Invoke();
     }

@@ -3,7 +3,8 @@ using System.IO.Compression;
 
 namespace KittyDesk.Core;
 
-public sealed record ImportResult(string? Id, List<string> Errors, List<string> Warnings);
+/// <param name="Log">跳过、停用和拒绝的原因，写进日志用。</param>
+public sealed record ImportResult(string? Id, List<string> Errors, List<string> Warnings, List<string> Log);
 
 /// <summary>导入素材文件夹。全部检查通过后才写入用户目录；失败时不留文件，正在用的猫不受影响。</summary>
 public static class PetImport
@@ -14,9 +15,9 @@ public static class PetImport
         string? tmp = null;
         try
         {
-            if (!File.Exists(Path.Combine(source, "pet.json"))) return new(null, ["这个文件夹里没有 pet.json。请选择直接含有它的那一层。"], []);
-            var m = PetManifest.Load(source); var (err, warn) = m.Validate(); if (err.Count > 0) return new(null, err, warn);
-            CheckImages(m, err, warn, decode); if (err.Count > 0) return new(null, err, warn);
+            if (!File.Exists(Path.Combine(source, "pet.json"))) return Reject(["这个文件夹里没有 pet.json。请选择直接含有它的那一层。"]);
+            var m = PetManifest.Load(source); var (err, warn) = m.Validate(); if (err.Count > 0) return Reject(err, warn, m.Log);
+            CheckImages(m, err, warn, decode); if (err.Count > 0) return Reject(err, warn, m.Log);
 
             // 只复制清单里用到的帧，原片之类的其他文件不会被带进来。先写临时目录，齐了再改名。
             var name = string.Concat(new DirectoryInfo(source).Name.Split(Path.GetInvalidFileNameChars())); var id = $"{(name == "" ? "pet" : name)}-{now:MMddHHmmss}";
@@ -25,22 +26,35 @@ public static class PetImport
             File.Copy(Path.Combine(source, "pet.json"), Path.Combine(tmp, "pet.json"));
             foreach (var f in Files(m)) { var t = Path.Combine(tmp, f); Directory.CreateDirectory(Path.GetDirectoryName(t)!); File.Copy(Path.Combine(m.Dir, f), t, true); }
             Directory.Move(tmp, Path.Combine(petsDir, id)); tmp = null;
-            return new(id, err, warn);
+            return new(id, err, warn, [.. m.Log]);
         }
-        catch (Exception e) when (e is FormatException or System.Text.Json.JsonException) { return new(null, ["pet.json 读不懂。请确认它是 UTF-8 编码、格式完整的 JSON。"], []); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return new(null, ["读写文件失败。请检查素材是否被占用，以及磁盘空间是否足够。"], []); }
+        catch (Exception e) when (e is FormatException or System.Text.Json.JsonException) { return Reject([Explain(e)]); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Reject([Explain(e)]); }
         finally { if (tmp is not null) try { Directory.Delete(tmp, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } }
     }
 
-    /// <summary>启动时的快速检查：清单正确，且待机首帧完好。逐张检查只在导入时做。</summary>
-    public static bool IsUsable(PetManifest m)
-    {
-        if (m.Validate().Errors.Count > 0) return false;
-        try { var (w, h, _) = PngFile.Check(Path.Combine(m.Dir, m.Actions["idle"].Frames[0].File)); return w == m.CanvasWidth && h == m.CanvasHeight; }
-        catch (Exception e) when (e is FormatException or IOException or UnauthorizedAccessException) { return false; }
-    }
+    private static ImportResult Reject(List<string> err, List<string>? warn = null, List<string>? log = null) =>
+        new(null, err, warn ?? [], [.. err.Take(20).Select(e => "拒绝：" + e), .. err.Count > 20 ? [$"拒绝：另有 {err.Count - 20} 处错误"] : Array.Empty<string>(), .. log ?? []]);
 
-    private static List<string> Files(PetManifest m) => [.. m.Actions.Values.SelectMany(a => a.Frames).Select(f => f.File).Distinct()];
+    /// <summary>读清单或读写文件出错时的说明。只写位置和类型，不带文件内容与本机路径。</summary>
+    public static string Explain(Exception e) => e switch
+    {
+        System.Text.Json.JsonException j => $"pet.json 读不懂{(j.LineNumber is { } n ? $"，问题在第 {n + 1} 行第 {j.BytePositionInLine + 1} 个字节附近" : "")}{(j.Path is { Length: > 1 } p ? $"（{p}）" : "")}。请确认它是 UTF-8 编码、格式完整的 JSON，字段类型也正确。",
+        FormatException => "pet.json 读不懂。请确认它是 UTF-8 编码、格式完整的 JSON。",
+        _ => $"读写文件失败（{e.GetType().Name}）。请检查素材是否被占用，以及磁盘空间是否足够。"
+    };
+
+    /// <summary>启动时的快速检查：清单正确、待机可用且首帧完好。能用时返回空，否则返回原因。逐张检查只在导入时做。</summary>
+    public static string? WhyUnusable(PetManifest m)
+    {
+        if (m.Validate().Errors is { Count: > 0 } err) return string.Join(" ", err.Take(5));
+        var f = m.Actions["idle"].Frames[0].File;
+        try { var (w, h, _) = PngFile.Check(Path.Combine(m.Dir, f)); return w == m.CanvasWidth && h == m.CanvasHeight ? null : $"待机首帧 {f} 的尺寸是 {w}×{h}，与画布不符。"; }
+        catch (Exception e) when (e is FormatException or IOException or UnauthorizedAccessException) { return $"待机首帧 {f} 打不开（{(e is FormatException ? e.Message : e.GetType().Name)}）"; }
+    }
+    public static bool IsUsable(PetManifest m) => WhyUnusable(m) is null;
+
+    private static List<string> Files(PetManifest m) => [.. m.Actions.Values.SelectMany(a => a.Present).Select(f => f.File).Distinct()];
 
     private static void CheckImages(PetManifest m, List<string> err, List<string> warn, Func<string, (int W, int H)>? decode)
     {

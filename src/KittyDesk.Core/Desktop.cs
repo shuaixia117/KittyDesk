@@ -31,6 +31,8 @@ public sealed class PetPlacement
     /// <summary>相对显示器左上角的物理像素。</summary>
     public int Dx { get; set; }
     public int Dy { get; set; }
+    /// <summary>脚底踩在工作区底边上。任务栏高度或缩放变了也继续踩着。旧版没有这一项，为空。</summary>
+    public bool? Grounded { get; set; }
 }
 
 /// <summary>全部用物理像素，允许负坐标。</summary>
@@ -70,16 +72,35 @@ public static class ScreenMath
         return w;
     }
 
-    public static PetPlacement Remember(PxRect w, IReadOnlyList<MonitorInfo> ms) =>
-        MonitorOf(w, ms) is { } m ? new() { Monitor = m.Id, Dx = w.X - m.Bounds.X, Dy = w.Y - m.Bounds.Y } : new();
+    // ---- 猫的位置以脚底锚点为准。锚点以下是画布留白和垂下的尾毛，允许伸到任务栏后面 ----
+    private static PxRect Standing(PxRect w, Foot f) => w with { H = Math.Clamp((int)Math.Round(w.H * f.Y), 1, Math.Max(1, w.H)) };
+    private static PxRect Keep(PxRect w, PxRect area, Foot f) => Clamp(Standing(w, f), area) with { H = w.H };
+    private static PxRect Ground(PxRect w, PxRect area, Foot f) => w with { Y = area.Bottom - Standing(w, f).H };
+    private static bool OnGround(PxRect w, PxRect area, Foot f) => Math.Abs(Standing(w, f).Bottom - area.Bottom) <= 2;
+
+    /// <summary>拖动结束：靠近边缘时贴上去，脚底不低于工作区底边。</summary>
+    public static PxRect Settle(PxRect w, MonitorInfo m, Foot f) => Keep(Snap(Standing(w, f), m.Work, (int)(16 * m.Scale)) with { H = w.H }, m.Work, f);
+
+    /// <summary>改变大小或换素材：脚底锚点留在原处。原本踩着底边的继续踩着，多次缩放也不会积累误差。</summary>
+    public static PxRect KeepFoot(PxRect old, Foot from, int w, int h, Foot to, MonitorInfo m)
+    {
+        var r = new PxRect((int)Math.Round(old.X + old.W * from.X - w * to.X), (int)Math.Round(old.Y + old.H * from.Y - h * to.Y), w, h);
+        return Keep(OnGround(old, m.Work, from) ? Ground(r, m.Work, to) : r, m.Work, to);
+    }
+
+    public static PetPlacement Remember(PxRect w, IReadOnlyList<MonitorInfo> ms, Foot f) =>
+        MonitorOf(w, ms) is { } m ? new() { Monitor = m.Id, Dx = w.X - m.Bounds.X, Dy = w.Y - m.Bounds.Y, Grounded = OnGround(w, m.Work, f) } : new();
 
     /// <summary>还原位置；那块屏幕不在了就回到主屏右下角，绝不留在看不见的地方。</summary>
-    public static PxRect Restore(PetPlacement? p, int w, int h, IReadOnlyList<MonitorInfo> ms)
+    public static PxRect Restore(PetPlacement? p, int w, int h, IReadOnlyList<MonitorInfo> ms, Foot f)
     {
-        var m = p is null ? null : ms.FirstOrDefault(x => x.Id == p.Monitor);
-        if (p is not null && m is not null) return Clamp(new(m.Bounds.X + p.Dx, m.Bounds.Y + p.Dy, w, h), m.Work);
+        if (p is not null && ms.FirstOrDefault(x => x.Id == p.Monitor) is { } m)
+        {
+            var r = new PxRect(m.Bounds.X + p.Dx, m.Bounds.Y + p.Dy, w, h);
+            return Keep(p.Grounded ?? Math.Abs(r.Bottom - m.Work.Bottom) <= 2 ? Ground(r, m.Work, f) : r, m.Work, f); // 旧版按窗口底边贴着任务栏
+        }
         var pm = ms.FirstOrDefault(x => x.Primary) ?? ms[0];
-        return new(pm.Work.Right - w - (int)(24 * pm.Scale), pm.Work.Bottom - h, w, h);
+        return Ground(new(pm.Work.Right - w - (int)(24 * pm.Scale), 0, w, h), pm.Work, f);
     }
 
     /// <summary>把卡片放在锚点附近：优先右下，放不下就翻到另一侧。</summary>

@@ -11,33 +11,47 @@ public class FullPackTests(SyntheticPack pack) : TempDir, IClassFixture<Syntheti
     private void Run(PetPlayer p, double ms) { var end = _now + ms; while (p.NextDue is { } d && d <= end) { _now = Math.Max(_now, d); p.Tick(); } _now = end; }
 
     // ---- 整包导入 ----
-    private void CheckImport(string source, bool synthetic)
+    /// <summary>任何完整素材包都要满足的条件。帧数和坐标以包里的清单为准。</summary>
+    private PetManifest CheckImport(string source)
     {
-        var r = PetImport.Import(source, Pets, When); Assert.Empty(r.Errors); Assert.Empty(r.Warnings);
-        var m = PetManifest.Load(Path.Combine(Pets, r.Id!)); var (e, w) = m.Validate(); Assert.Empty(e); Assert.Empty(w); Assert.True(PetImport.IsUsable(m));
-        var files = m.Actions.Values.SelectMany(a => a.Frames).Select(f => f.File).ToList();
-        Assert.Equal((17, 410, 311), (m.Actions.Count, files.Count, files.Distinct().Count())); Assert.Equal(312, Directory.GetFiles(m.Dir, "*", SearchOption.AllDirectories).Length);
+        var r = PetImport.Import(source, Pets, When); Assert.Empty(r.Errors); Assert.Empty(r.Warnings); Assert.Empty(r.Log);
+        var m = PetManifest.Load(Path.Combine(Pets, r.Id!)); var (e, w) = m.Validate(); Assert.Empty(e); Assert.Empty(w); Assert.Null(PetImport.WhyUnusable(m));
+        Assert.All(PetManifest.KnownActions, a => Assert.Equal(a, m.Resolve(a))); Assert.InRange(m.Anchor.Y, m.BodyHeight, m.CanvasHeight); Assert.InRange(m.Foot.X, .2, .8);
+        Assert.All(m.Actions.Values.SelectMany(a => a.Frames).Select(f => f.File).Distinct(), f => Assert.Equal((m.CanvasWidth, m.CanvasHeight, true), PngFile.Check(Path.Combine(m.Dir, f)))); return m;
+    }
+    private static (int, int, int) Size(PetManifest m) { var f = m.Actions.Values.SelectMany(a => a.Frames).Select(x => x.File).ToList(); return (m.Actions.Count, f.Count, f.Distinct().Count()); }
+    [Fact] public void 完整包导入并重新加载_内容不丢()
+    {
+        var m = CheckImport(pack.Dir); Assert.Equal((17, 410, 311), Size(m)); Assert.Equal(312, Directory.GetFiles(m.Dir, "*", SearchOption.AllDirectories).Length);
         Assert.Equal(("right", 896, 544, 360, 462d, 448d), (m.Facing, m.CanvasWidth, m.CanvasHeight, m.BodyHeight, m.Anchor.X, m.Anchor.Y));
         Assert.Equal(4, m.Actions["pounce"].ContactFrame); Assert.Equal(m.Actions["watch"].Frames[0].File, m.Actions["pounce"].Frames[^1].File);
         Assert.Equal((244d, 192d, 273d, 205d), m.Actions["belly"].Zones!.Belly is { } b ? (b.X, b.Y, b.W, b.H) : default); Assert.Equal(238, m.Actions["carry"].Zones!.Mouth!.Y); Assert.Equal(247, m.Actions["idle"].Zones!.Mouth!.Y);
-        if (synthetic) Assert.All(files.Distinct(), f => Assert.Equal((896, 544, true), PngFile.Check(Path.Combine(m.Dir, f))));
     }
-    [Fact] public void 完整包导入并重新加载_内容不丢() => CheckImport(pack.Dir, true);
-    [RealPackFact] public void 真实素材包导入并重新加载() => CheckImport(RealPackFactAttribute.Path!, false);
+    [RealPackFact] public void 真实素材包导入并重新加载() => CheckImport(RealPackFactAttribute.Path!);
+    /// <summary>规范里的清单、表格和程序三者一致，照着文档做的包能直接导入。</summary>
+    [Fact] public void 制作规范里的清单可直接导入_且与表格一致()
+    {
+        var doc = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "docs", "real-asset-spec.md")).ReplaceLineEndings("\n"); var s = Copy(); var at = doc.IndexOf("```json\n") + 8; File.WriteAllText(Path.Combine(s, "pet.json"), doc[at..doc.IndexOf("\n```", at)]);
+        var m = CheckImport(s); Assert.Equal((17, 410, 311), Size(m)); Assert.Equal(PetManifest.KnownActions.Order(), m.Actions.Keys.Order());
+        var rows = doc.Split('\n').Where(l => l.StartsWith("| `")).Select(l => l.Split('|', StringSplitOptions.TrimEntries)).ToList();
+        foreach (var (id, a) in m.Actions)
+        {
+            var t = rows.First(r => r[1] == $"`{id}`" && r.Length == 10); Assert.Equal((a.Frames.Count, a.Frames.Sum(f => f.Ms), a.Loop ? "循环" : "一次"), (int.Parse(t[3]), int.Parse(t[5]), t[7])); Assert.Equal(a.Frames.Count * 1000.0 / a.Frames.Sum(f => f.Ms), double.Parse(t[4]), .006);
+            Assert.Equal(a.RestMs is { } q ? $"{q[0]}–{q[1]}" : "—", t[8]); var own = a.Frames.Select(f => f.File).Where(f => f.Contains($"/{id}/")).Distinct().Count(); Assert.Equal(own, int.Parse(rows.First(r => r[1] == $"`{id}`" && r.Length == 8 && r[2] != "").ElementAt(6)));
+        }
+    }
     [Fact] public void 调色板图没有透明信息时要提醒()
     { var s = Copy(); File.WriteAllBytes(Path.Combine(s, "frames/petHead/005.png"), SyntheticPack.IndexedPng(896, 544, 0, false)); var r = PetImport.Import(s, Pets, When); Assert.NotNull(r.Id); Assert.Single(r.Warnings, w => w.Contains("透明")); }
 
-    // ---- 缺帧可以跳过，坏图要拒绝 ----
-    [Theory, InlineData(new[] { 1 }, 3), InlineData(new[] { 0, 2 }, 2), InlineData(new[] { 9 }, 4), InlineData(new[] { 4 }, 4)]
+    // ---- 缺帧可以跳过，坏图要拒绝。分级规则见 PackToleranceTests ----
+    [Theory, InlineData(new[] { 1 }, 3), InlineData(new[] { 0, 2 }, 2), InlineData(new[] { 9 }, 4)]
     public void 扑球缺帧后_触球仍对着原来那张图(int[] missing, int expected)
     {
         var s = Copy(); foreach (var i in missing) File.Delete(Path.Combine(s, $"frames/pounce/{i:000}.png"));
-        var r = PetImport.Import(s, Pets, When); Assert.NotNull(r.Id); Assert.Equal(missing.Length, r.Warnings.Count(w => w.Contains("缺少")));
+        var r = PetImport.Import(s, Pets, When); Assert.NotNull(r.Id); Assert.Contains($"缺 {missing.Length}/18", Assert.Single(r.Warnings));
         var m = PetManifest.Load(Path.Combine(Pets, r.Id!)); m.Validate(); m.Validate(); var a = m.Actions["pounce"]; Assert.Equal(expected, a.ContactFrame);
-        Assert.Equal(missing.Contains(4) ? "frames/pounce/005.png" : "frames/pounce/004.png", a.Frames[a.ContactFrame].File);
+        Assert.Equal("frames/pounce/004.png", a.Frames[a.ContactFrame].File);
     }
-    [Fact] public void 触球帧之后全缺时落在最后一帧()
-    { var s = Copy(); for (var i = 3; i < 17; i++) File.Delete(Path.Combine(s, $"frames/pounce/{i:000}.png")); var j = Path.Combine(s, "pet.json"); File.WriteAllText(j, File.ReadAllText(j)); var m = PetManifest.Load(s); m.Validate(); Assert.Equal(4, m.Actions["pounce"].Frames.Count); Assert.Equal(3, m.Actions["pounce"].ContactFrame); }
     [Fact] public void 清单里的空条目也不让触球错位()
     {
         File.WriteAllText(Path.Combine(Dir, "pet.json"), """{"canvasWidth":64,"canvasHeight":64,"actions":{"idle":{"frames":[{"file":"a.png"}]},"pounce":{"contactFrame":2,"frames":[{"file":"a.png"},null,{"file":"b.png"}]}}}""");

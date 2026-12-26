@@ -17,7 +17,7 @@ internal sealed class MessageHost : IDisposable
     private nint _icon; private string _tip = "";
 
     public event Action<AppCommand>? Command;
-    public event Action? TrayMenu, TrayClick, DisplayChanged, SettingChanged;
+    public event Action? TrayMenu, TrayClick, DisplayChanged, SettingChanged, WorkAreaChanged;
 
     public MessageHost(string instance)
     {
@@ -53,7 +53,7 @@ internal sealed class MessageHost : IDisposable
         else if (msg == (int)_cmdMsg && Enum.IsDefined((AppCommand)(int)w)) Command?.Invoke((AppCommand)(int)w);
         else if (msg == (int)TaskbarCreated) AddTray();     // 资源管理器重启后补回图标
         else if (msg == Native.WM_DISPLAYCHANGE) DisplayChanged?.Invoke();
-        else if (msg == Native.WM_SETTINGCHANGE) SettingChanged?.Invoke();
+        else if (msg == Native.WM_SETTINGCHANGE) { SettingChanged?.Invoke(); if (w == 0x2F) WorkAreaChanged?.Invoke(); } // SPI_SETWORKAREA：任务栏挪动、改高度或自动隐藏
         return 0;
     }
 

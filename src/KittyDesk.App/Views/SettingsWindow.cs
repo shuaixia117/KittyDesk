@@ -199,7 +199,8 @@ internal sealed class SettingsWindow : Window
             try
             {
                 var r = await Task.Factory.StartNew(() => PetImport.Import(d.FolderName, _c.Store.PetsDir, DateTime.Now, PetWindow.ProbeSize), default, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-                report.Text = (r.Errors.Count == 0 ? "检查通过。\n" : "没有导入，现在的猫不变。需要修正：\n" + Lines(r.Errors) + "\n") + (r.Warnings.Count == 0 ? "" : "提醒：\n" + Lines(r.Warnings));
+                foreach (var l in r.Log) Log.Info("pet-import " + l);
+                report.Text = (r.Errors.Count == 0 ? r.Warnings.Any(w => w.Contains("已停用")) ? "可以使用，但有动作因缺图停用了。\n" : "检查通过。\n" : "没有导入，现在的猫不变。需要修正：\n" + Lines(r.Errors) + "\n") + (r.Warnings.Count == 0 ? "" : "提醒：\n" + Lines(r.Warnings));
                 if (r.Id is not null) { _p.Pet.SkinId = r.Id; use.Text = Label(r.Id); }
             }
             catch (Exception e) { Log.Error("pet-import", e); report.Text = "导入时出错，现在的猫不变。"; }
