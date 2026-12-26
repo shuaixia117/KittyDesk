@@ -1,0 +1,12 @@
+小猫来接班随包附带以下第三方组件，许可原文见同目录各文件。
+
+.NET 10 运行时、WPF            Microsoft / .NET Foundation，MIT
+Microsoft VC++ 运行库          msvcp140.dll、vcruntime140.dll、vcruntime140_1.dll，按微软可再发行条款附带
+TesseractOCR 5.5.11 (.NET)     Kees van Spelde 等，Apache-2.0
+Tesseract OCR 5.5              Apache-2.0
+Leptonica 1.87                 BSD 2-Clause；其中静态包含 zlib、libpng、libjpeg-turbo、libtiff、
+                               OpenJPEG、libwebp、giflib、liblzma（XZ Utils，0BSD）
+英文识别数据 eng.traineddata   tesseract-ocr/tessdata_fast，Apache-2.0
+Interop.UIAutomationClient     Roman Baeriswyl，MIT
+
+占位猫由 tools/placeholder-cat/make_cat.py 绘制，为本项目原创。

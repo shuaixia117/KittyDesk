@@ -33,3 +33,54 @@
 ## 导入与校准
 
 用同一套地面基线、画面比例和动作 ID 导入。预览每帧的脚底、嘴部、腹部和爪子位置。猫爪碰到球的那一帧才改变球速。纸条跟随嘴部锚点，点开后由应用渲染文字。侧躺和揉肚子共享衔接姿态。若有真实动作短视频，优先保留原本的动作节奏。仅在素材已获准使用且确实具备处理能力时再导入。
+
+## 素材包格式
+
+一个文件夹，里面有 `pet.json` 和透明 PNG。完整示例见 [占位猫](../assets/pets/placeholder/pet.json)。在 设置 > 动作与素材 里选“导入素材文件夹”，检查通过后点保存即可生效，不用重新编译。
+
+```json
+{
+  "name": "年糕",
+  "prototype": false,
+  "canvasWidth": 960, "canvasHeight": 720, "bodyHeight": 530,
+  "facing": "left",
+  "anchor": { "x": 536, "y": 676 },
+  "actions": {
+    "idle": {
+      "pattern": "idle/{n}.png", "count": 24, "frameMs": 80,
+      "loop": true, "restMs": [2500, 6000],
+      "zones": {
+        "head": { "x": 140, "y": 176, "w": 328, "h": 328 },
+        "rear": { "x": 584, "y": 340, "w": 260, "h": 320 },
+        "paw": { "x": 232, "y": 592, "w": 244, "h": 92 },
+        "mouth": { "x": 300, "y": 452 }
+      }
+    },
+    "petHead": { "frames": [ { "file": "pet/000.png", "ms": 80 }, { "file": "pet/001.png", "ms": 120 } ], "next": "idle" }
+  }
+}
+```
+
+- 坐标都是画布像素，左上角为原点。所有动作使用同一画布和地面线。点击区按矩形的内切椭圆判断，每个动作各写一份。
+- `bodyHeight` 是待机时脚底到耳尖的高度，用来换算“猫高 140”。
+- `pattern` 里的 `{n}` 从 `000` 开始编号，也可以用 `frames` 逐帧写时长。
+- `restMs` 是循环动作每轮之间静止的时间范围，静止时不渲染。
+- `facing` 写猫面朝画面哪一侧。球只会抛向这一侧，程序不会镜像图片。
+- 建议画布高度 600 到 800 像素，程序会按实际显示大小解码。
+
+## 待补动作
+
+只有 `idle` 是必需的，其余缺了会用下表的动作代替，可以一个一个补。
+
+| 动作 ID | 内容 | 缺少时 |
+| --- | --- | --- |
+| `idle` | 趴着呼吸 | 必需 |
+| `petHead` | 摸头，闭眼蹭手 | `blink` |
+| `blink` `ear` `tail` | 慢眨眼、动耳朵、摆尾尖 | `idle` |
+| `lookUp` | 抬头 | `idle` |
+| `sleep` | 蜷睡 | `idle` |
+| `lieDown` → `belly` → `rollBack` | 侧躺、露肚子（需要 `belly` 点击区）、翻回趴姿 | `idle` |
+| `bellyRub` | 抱爪打滚 | `belly` |
+| `watch` → `crouch` → `pounce` | 盯球、伏低、扑球，`contactFrame` 填爪子碰到球的帧序号（从 0 开始） | `lookUp`、`watch`、`idle` |
+| `stretch` `paw` | 伸懒腰、抬爪 | `idle` |
+| `carry` | 叼信，信封由程序画在 `mouth` 处 | `lookUp` |
