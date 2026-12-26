@@ -184,27 +184,28 @@ internal sealed class SettingsWindow : Window
     private UIElement Skins()
     {
         var m = _c.Pet; var report = Ui.Text("", style: "Dim", m: new(0, 8, 0, 0));
-        void Describe(PetManifest x) { var (e, w) = x.Validate(); report.Text = (e.Count == 0 ? "" : "需要修正：\n" + string.Join("\n", e) + "\n") + (w.Count == 0 ? "动作齐全。" : "提醒：\n" + string.Join("\n", w.Take(30))); }
+        void Describe(PetManifest x) { var (e, w) = x.Validate(); report.Text = (e.Count == 0 ? "" : "需要修正：\n" + Lines(e) + "\n") + (w.Count == 0 ? "动作齐全。" : "提醒：\n" + Lines(w)); }
+        static string Lines(List<string> x) => string.Join("\n", x.Take(20)) + (x.Count > 20 ? $"\n……另有 {x.Count - 20} 条" : "");
         Describe(m);
         var acts = new WrapPanel(); var names = new Dictionary<string, string> { ["idle"] = "趴着", ["blink"] = "眨眼", ["ear"] = "动耳朵", ["tail"] = "摆尾尖", ["lookUp"] = "抬头", ["petHead"] = "摸头", ["stretch"] = "伸懒腰", ["paw"] = "抬爪", ["sleep"] = "睡觉", ["lieDown"] = "侧躺", ["belly"] = "露肚子", ["bellyRub"] = "揉肚子", ["rollBack"] = "翻回来", ["watch"] = "盯球", ["crouch"] = "伏低", ["pounce"] = "扑球", ["carry"] = "叼信" };
         foreach (var a in PetManifest.KnownActions) acts.Children.Add(Ui.Button(names[a], () => _c.PreviewAction(a), null, new(0, 0, 6, 6)));
         acts.Children.Add(Ui.Button("回到平时", () => _c.PreviewAction("idle"), "Ghost"));
         var use = Ui.Text(Label(_p.Pet.SkinId), style: "Dim", m: new(0, 0, 0, 10)); string Label(string? id) => id is null ? $"正在使用：{m.Name}{(m.Prototype ? "（原型，不是真猫还原）" : "")}" : $"已选择：{id}，点“保存”生效";
-        void Import()
+        var pick = Ui.Button("导入素材文件夹…", () => { });
+        pick.Click += async (_, _) =>
         {
             var d = new OpenFolderDialog { Title = "选择含有 pet.json 的素材文件夹" }; if (d.ShowDialog(this) != true) return;
+            pick.IsEnabled = false; report.Text = "正在逐张检查图片…";
             try
             {
-                var x = PetManifest.Load(d.FolderName); Describe(x); if (x.Validate().Errors.Count > 0) return;
-                // 只复制清单里用到的帧，原片之类的其他文件不会被带进来。
-                var id = $"{string.Concat(new DirectoryInfo(d.FolderName).Name.Split(Path.GetInvalidFileNameChars()))}-{DateTime.Now:MMddHHmmss}"; var to = Path.Combine(_c.Store.PetsDir, id); Directory.CreateDirectory(to);
-                File.Copy(Path.Combine(d.FolderName, "pet.json"), Path.Combine(to, "pet.json"));
-                foreach (var f in x.Actions.Values.SelectMany(a => a.Frames).Select(f => f.File).Distinct()) { var t = Path.Combine(to, f); Directory.CreateDirectory(Path.GetDirectoryName(t)!); File.Copy(Path.Combine(x.Dir, f), t); }
-                _p.Pet.SkinId = id; use.Text = Label(id);
+                var r = await Task.Factory.StartNew(() => PetImport.Import(d.FolderName, _c.Store.PetsDir, DateTime.Now, PetWindow.ProbeSize), default, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+                report.Text = (r.Errors.Count == 0 ? "检查通过。\n" : "没有导入，现在的猫不变。需要修正：\n" + Lines(r.Errors) + "\n") + (r.Warnings.Count == 0 ? "" : "提醒：\n" + Lines(r.Warnings));
+                if (r.Id is not null) { _p.Pet.SkinId = r.Id; use.Text = Label(r.Id); }
             }
-            catch (Exception e) when (e is IOException or FormatException or System.Text.Json.JsonException or UnauthorizedAccessException) { Log.Error("pet-import", e); report.Text = "没能读入这个文件夹。请确认里面有 UTF-8 编码、格式正确的 pet.json。"; }
-        }
-        return Page("动作与素材", use, Ui.Row(Ui.Button("导入素材文件夹…", Import), Ui.Button("换回占位猫", () => { _p.Pet.SkinId = null; use.Text = "已换回占位猫，点“保存”生效"; }, "Ghost")), With(Ui.Text("动作预览", 14), new(0, 16, 0, 6)), acts, report);
+            catch (Exception e) { Log.Error("pet-import", e); report.Text = "导入时出错，现在的猫不变。"; }
+            finally { pick.IsEnabled = true; }
+        };
+        return Page("动作与素材", use, Ui.Row(pick, Ui.Button("换回占位猫", () => { _p.Pet.SkinId = null; use.Text = "已换回占位猫，点“保存”生效"; }, "Ghost")), With(Ui.Text("动作预览", 14), new(0, 16, 0, 6)), acts, report);
     }
 
     private UIElement Data()

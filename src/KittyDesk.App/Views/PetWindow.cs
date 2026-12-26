@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -11,34 +13,34 @@ using KittyDesk.Core;
 
 namespace KittyDesk.App.Views;
 
-/// <summary>猫本身：播放清单里的动作、判断点击区。逐像素透明，透明处由系统直接穿透。</summary>
+/// <summary>猫本身：把播放器给出的帧画出来，并判断点击区。逐像素透明，透明处由系统直接穿透。</summary>
 internal sealed class PetWindow : Window
 {
-    private const int CacheLimit = 60;
+    private const double FadeStepMs = 20;
     private readonly Image _img = new() { Stretch = Stretch.Fill, IsHitTestVisible = true };
     private readonly Canvas _letter;
-    private readonly DispatcherTimer _frame = new(DispatcherPriority.Render), _ambient = new(), _belly = new() { Interval = TimeSpan.FromSeconds(12) };
-    private readonly Dictionary<string, BitmapSource> _cache = []; private readonly LinkedList<string> _lru = new();
-    private readonly GestureRecognizer _g = new(); private readonly Random _rng = new();
-    private PetManifest _m; private PetAction _act = new(); private int _i; private Action? _done;
-    private double _height = 140; private bool _dragging; private Native.POINT _p0; private PxRect _r0;
-    private bool _bellyUp, _carrying, _dozing, _reduced;
+    private readonly DispatcherTimer _timer = new(DispatcherPriority.Render); private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly GestureRecognizer _g = new(); private readonly PetPlayer _p;
+    private readonly FrameCache<BitmapSource> _cache = new(FrameCache<BitmapSource>.DefaultBudget); private readonly FrameLoader<BitmapSource> _loader;
+    private readonly CrossFade _fade = new(); private BitmapSource? _to; private byte[]? _from, _toPx, _mix; private WriteableBitmap? _wb; private int _clip = -1; private bool _switching, _loading;
+    private PetManifest _m; private double _height = 140; private bool _dragging, _carrying; private Native.POINT _p0; private PxRect _r0;
 
     public event Action<Gesture>? Gestured; public event Action? Moved, DragEnded, MenuRequested, DragStarted; public event Action<double>? ResizeRequested;
     /// <summary>动作名与帧序号，玩球时用来对上“爪子碰到球”的那一帧。</summary>
     public event Action<string, int>? FrameShown;
 
-    public string Current { get; private set; } = "idle";
     public PetManifest Manifest => _m;
     public double PixelsPerCanvas => Width / _m.CanvasWidth;
     /// <summary>画布顶部的留白（逻辑像素），气泡据此贴近猫头。</summary>
     public double HeadRoom => (_m.CanvasHeight - _m.BodyHeight) * .65 * PixelsPerCanvas;
-    public bool Playing { get; set; }
-    public bool BellyUp => _bellyUp;
+    public bool Playing { get => _p.Playing; set => _p.Playing = value; }
+    public bool BellyUp => _p.BellyUp;
+    public bool CanPlayBall => _p.CanPlayBall;
 
     public PetWindow(PetManifest m)
     {
-        _m = m;
+        _m = m; _p = new(m, Now);
+        _loader = new(a => Dispatcher.BeginInvoke(a, DispatcherPriority.Render));
         WindowStyle = WindowStyle.None; AllowsTransparency = true; Background = Brushes.Transparent; ResizeMode = ResizeMode.NoResize;
         ShowInTaskbar = false; ShowActivated = false; Topmost = true; Title = "小猫"; Focusable = false; UseLayoutRounding = true;
         WindowStartupLocation = WindowStartupLocation.Manual; Left = Top = 0;
@@ -46,11 +48,12 @@ internal sealed class PetWindow : Window
         _letter = Envelope(); _letter.Visibility = Visibility.Collapsed;
         var c = new Grid(); c.Children.Add(_img); c.Children.Add(new Canvas { Children = { _letter } }); Content = c;
         Native.MakeFloating(this, true);
-        _frame.Tick += (_, _) => Advance();
-        _ambient.Tick += (_, _) => Ambient();
-        _belly.Tick += (_, _) => { if (_bellyUp && Current == _m.Resolve("belly")) EndBelly(); };
-        IsVisibleChanged += (_, _) => { if (IsVisible) Rest(); else StopAll(); };
-        DpiChanged += (_, _) => { ClearCache(); ShowFrame(); };
+        _p.FrameShown += (a, i) => FrameShown?.Invoke(a, i); _p.Changed += Render;
+        _loader.Loaded += (f, b) => { if (b is null) return; _cache.Put(f, b, (long)b.PixelWidth * b.PixelHeight * 4); Render(); }; // 坏帧：保留上一帧
+        _timer.Tick += (_, _) => { _timer.Stop(); if (_p.NextDue <= Now()) _p.Tick(); else Render(); };
+        IsVisibleChanged += (_, _) => { if (!IsVisible) _timer.Stop(); _p.SetActive(IsVisible); };
+        DpiChanged += (_, _) => ResetFrames();
+        Closed += (_, _) => { _timer.Stop(); _loader.Dispose(); };
         MouseMove += OnMove; MouseLeftButtonDown += OnDown; MouseLeftButtonUp += OnUp;
         MouseRightButtonUp += (_, e) => { e.Handled = true; _g.Cancel(); MenuRequested?.Invoke(); };
         LostMouseCapture += (_, _) => { _g.Cancel(); if (_dragging) { _dragging = false; DragEnded?.Invoke(); } };
@@ -58,123 +61,107 @@ internal sealed class PetWindow : Window
         Resize(_height);
     }
 
-    public void SetManifest(PetManifest m) { StopAll(); _m = m; ClearCache(); Resize(_height); Rest(); }
+    private double Now() => _clock.Elapsed.TotalMilliseconds;
+
+    public void SetManifest(PetManifest m) { _loading = true; _m = m; _p.SetManifest(m); _loading = false; Resize(_height); }
 
     public void Resize(double heightDip)
     {
         _height = heightDip;
         var k = heightDip / _m.BodyHeight;
         Width = _m.CanvasWidth * k; Height = _m.CanvasHeight * k;
-        ClearCache(); ShowFrame();
+        ResetFrames();
     }
 
-    public void SetMood(bool dozing, bool reduced, bool carrying)
+    public void SetMood(bool dozing, bool reduced, bool carrying) { _carrying = carrying; _p.SetMood(dozing, reduced, carrying); Render(); }
+    public void Rest() => _p.Rest();
+    public void Sustain(string name) => _p.Sustain(name);
+    public void Once(string name, Action done) => _p.Once(name, done);
+    public bool Interact(string name, bool touch = true) => _p.Interact(name, touch);
+    public void Preview(string name) => _p.Preview(name);
+    public void RevealBelly() => _p.RevealBelly();
+    public void EndBelly() => _p.EndBelly();
+
+    // ---- 画面 ----
+    /// <summary>显示尺寸或素材变了：旧帧作废，按新尺寸在后台重新解码，期间保留原画面。</summary>
+    private void ResetFrames()
     {
-        var same = _dozing == dozing && _reduced == reduced && _carrying == carrying;
-        (_dozing, _reduced, _carrying) = (dozing, reduced, carrying);
-        if (!same && !_bellyUp && !Playing && (_act.Loop || Current == "idle")) Rest();
+        _cache.Clear(); _fade.Cancel(); _from = null; _switching = false; _clip = -1;
+        // 按实际显示大小解码，大图素材也不多占内存。
+        int w = Math.Clamp((int)Math.Ceiling(Width * VisualTreeHelper.GetDpi(this).DpiScaleX), 16, _m.CanvasWidth); var dir = _m.Dir;
+        _loader.Reset(f => { try { return Decode(Path.Combine(dir, f), w); } catch (Exception e) { Log.Error("frame", e); return null; } });
+        Render();
     }
 
-    private string BaseAction => _carrying ? "carry" : _bellyUp ? "belly" : _dozing ? "sleep" : "idle";
-
-    /// <summary>回到当前该有的静息姿态。</summary>
-    public void Rest() => Play(BaseAction);
-
-    public void Play(string name, Action? done = null)
+    /// <summary>在后台线程运行。统一成预乘 alpha 的 32 位像素，淡化时可以直接混合。</summary>
+    private static BitmapSource Decode(string path, int width)
     {
-        if (!IsVisible) { done?.Invoke(); return; }
-        name = _m.Resolve(name);
-        _frame.Stop(); _ambient.Stop();
-        Current = name; _act = _m.Actions[name]; _i = 0; _done = done;
-        if (_reduced && !_act.Loop) _i = _act.Frames.Count / 2;   // 减少动态：只切到代表姿势，停一下就回去
-        ShowFrame(); Schedule();
-        if (name == _m.Resolve("belly") || name == _m.Resolve("bellyRub")) { _belly.Stop(); _belly.Start(); }
+        var bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.CreateOptions = BitmapCreateOptions.IgnoreImageCache | BitmapCreateOptions.IgnoreColorProfile;
+        bi.DecodePixelWidth = width; bi.UriSource = new Uri(path); bi.EndInit();
+        var c = new FormatConvertedBitmap(bi, PixelFormats.Pbgra32, null, 0); int stride = c.PixelWidth * 4, n = stride * c.PixelHeight; var px = ArrayPool<byte>.Shared.Rent(n);
+        try { c.CopyPixels(px, stride, 0); var b = BitmapSource.Create(c.PixelWidth, c.PixelHeight, 96, 96, PixelFormats.Pbgra32, null, px, stride); b.Freeze(); return b; }
+        finally { ArrayPool<byte>.Shared.Return(px); }
     }
 
-    private void Schedule()
+    /// <summary>导入检查用：以显示图片的同一套解码器完整打开一次。</summary>
+    public static (int W, int H) ProbeSize(string path)
     {
-        if (_reduced)
+        using var s = File.OpenRead(path); var f = BitmapDecoder.Create(s, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.OnLoad).Frames[0];
+        var row = new byte[(f.PixelWidth * f.Format.BitsPerPixel + 7) / 8]; f.CopyPixels(new(0, f.PixelHeight - 1, f.PixelWidth, 1), row, row.Length, 0); return (f.PixelWidth, f.PixelHeight);
+    }
+
+    private void Render()
+    {
+        if (_loading || !IsVisible) return; var act = _p.Action;
+        if (_clip != _p.Serial) { _clip = _p.Serial; _cache.Clip = [.. act.Frames.Select(f => f.File)]; _switching = true; }
+        _cache.Position = _p.Index;
+        if (_cache.Get(act.Frames[_p.Index].File) is { } b)
         {
-            if (_act.Loop) return;
-            _frame.Interval = TimeSpan.FromMilliseconds(1100); _frame.Start(); return;
+            if (b != _to) { if (_switching && Snapshot(b)) _fade.Begin(Now(), _p.Reduced); _to = b; _toPx = null; }
+            _switching = false;
         }
-        if (_act.Loop && _act.Frames.Count == 1) { StartAmbient(); return; }
-        _frame.Interval = TimeSpan.FromMilliseconds(_act.Frames[_i].Ms); _frame.Start();
+        Compose(); PlaceLetter();
+        // 整段动作在后台备好；静息姿态和摸头随时会用到，有空位也一并准备。
+        if (_to is { } t) _loader.Request(_cache.Missing((long)t.PixelWidth * t.PixelHeight * 4, Likely())); else _loader.Request([act.Frames[_p.Index].File]);
+        Arm();
     }
+    private IEnumerable<string> Likely() => new[] { "idle", "petHead" }.SelectMany(a => _m.Actions[_m.Resolve(a)].Frames).Select(f => f.File);
 
-    private void Advance()
+    /// <summary>记下此刻屏幕上的画面作为淡化起点，淡化途中再次切换也不会跳。</summary>
+    private bool Snapshot(BitmapSource next)
     {
-        _frame.Stop();
-        if (_reduced || ++_i >= _act.Frames.Count)
-        {
-            if (!_act.Loop) { Finish(); return; }
-            _i = 0; ShowFrame();
-            if (_act.RestMs is { Length: 2 } r) { StartAmbient(_rng.Next(Math.Max(200, r[0]), Math.Max(201, r[1] + 1))); return; }
-            _frame.Interval = TimeSpan.FromMilliseconds(_act.Frames[0].Ms); _frame.Start(); return;
-        }
-        ShowFrame();
-        _frame.Interval = TimeSpan.FromMilliseconds(_act.Frames[_i].Ms); _frame.Start();
+        if (_p.Reduced || _img.Source is not BitmapSource s || s.PixelWidth != next.PixelWidth || s.PixelHeight != next.PixelHeight) { _fade.Cancel(); _from = null; return false; }
+        var n = s.PixelWidth * s.PixelHeight * 4; if (_from?.Length != n) _from = new byte[n];
+        s.CopyPixels(_from, s.PixelWidth * 4, 0); return true;
     }
 
-    private void Finish()
+    private void Compose()
     {
-        var d = _done; _done = null;
-        if (d is not null) { d(); return; }
-        var next = _act.Next is { } n && n != "idle" ? n : BaseAction;
-        Play(next);
+        if (_to is null) return; var t = _fade.Progress(Now());
+        if (_from is null || t >= 1) { _from = _toPx = _mix = null; _wb = null; if (_img.Source != _to) _img.Source = _to; return; }
+        int w = _to.PixelWidth, h = _to.PixelHeight, n = w * h * 4;
+        if (_toPx is null) { _toPx = new byte[n]; _to.CopyPixels(_toPx, w * 4, 0); }
+        if (_mix?.Length != n) _mix = new byte[n]; CrossFade.Lerp(_from, _toPx, _mix, t);
+        if (_wb is null || _wb.PixelWidth != w || _wb.PixelHeight != h) _wb = new(w, h, 96, 96, PixelFormats.Pbgra32, null);
+        _wb.WritePixels(new(0, 0, w, h), _mix, w * 4, 0); if (_img.Source != _wb) _img.Source = _wb;
     }
 
-    private void StartAmbient(int ms = 4000) { _ambient.Interval = TimeSpan.FromMilliseconds(ms); _ambient.Start(); }
-
-    /// <summary>静止一会儿后，要么再呼吸一轮，要么眨眼、动耳朵、摆尾尖。两次之间没有任何计时器高频运行。</summary>
-    private void Ambient()
+    /// <summary>只在下一次真的要变时醒来。静止、减少动态和隐藏时没有计时器在跑。</summary>
+    private void Arm()
     {
-        _ambient.Stop();
-        if (Current == "idle" && BaseAction == "idle" && !Playing && _rng.NextDouble() < .62)
-        {
-            var pick = new[] { "blink", "blink", "ear", "tail" }[_rng.Next(4)];
-            if (_m.Resolve(pick) == pick) { Play(pick); return; }
-        }
-        _i = 0; Schedule();
-        if (_act.Frames.Count > 1 && !_reduced) return;
-        if (_act.Loop && !_reduced) StartAmbient();
+        _timer.Stop(); var n = Now(); var due = _p.NextDue; if (_from is not null) due = Math.Min(due ?? double.MaxValue, n + FadeStepMs);
+        if (due is not { } d) return; _timer.Interval = TimeSpan.FromMilliseconds(Math.Max(1, d - n)); _timer.Start();
     }
 
-    private void StopAll() { _frame.Stop(); _ambient.Stop(); _belly.Stop(); _bellyUp = false; _done = null; }
-
-    public void RevealBelly() { _bellyUp = true; _belly.Stop(); _belly.Start(); Play("lieDown", () => Play("belly")); }
-    public void EndBelly() { if (!_bellyUp) return; _bellyUp = false; _belly.Stop(); Play("rollBack", Rest); }
-
-    private void ShowFrame()
+    private void PlaceLetter()
     {
-        if (_act.Frames.Count == 0) return;
-        var f = Load(_act.Frames[_i].File);
-        if (f is not null) _img.Source = f;
-        var mouth = _act.Zones?.Mouth; var k = PixelsPerCanvas;
-        _letter.Visibility = _carrying && mouth is not null ? Visibility.Visible : Visibility.Collapsed;
-        if (mouth is not null) { Canvas.SetLeft(_letter, mouth.X * k - 34 * k); Canvas.SetTop(_letter, mouth.Y * k - 4 * k); _letter.LayoutTransform = new ScaleTransform(k, k); }
-        FrameShown?.Invoke(Current, _i);
+        var mouth = _p.Zones?.Mouth; var k = PixelsPerCanvas; var show = _carrying && mouth is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (_letter.Visibility != show) _letter.Visibility = show;
+        if (show == Visibility.Visible) { Canvas.SetLeft(_letter, mouth!.X * k - 34 * k); Canvas.SetTop(_letter, mouth.Y * k - 4 * k); if (_letter.LayoutTransform is not ScaleTransform { } x || x.ScaleX != k) _letter.LayoutTransform = new ScaleTransform(k, k); }
     }
-
-    private BitmapSource? Load(string file)
-    {
-        if (_cache.TryGetValue(file, out var b)) { _lru.Remove(file); _lru.AddLast(file); return b; }
-        try
-        {
-            var bi = new BitmapImage(); bi.BeginInit(); bi.CacheOption = BitmapCacheOption.OnLoad; bi.CreateOptions = BitmapCreateOptions.IgnoreImageCache | BitmapCreateOptions.IgnoreColorProfile;
-            // 按实际显示大小解码，大图素材也不多占内存。
-            bi.DecodePixelWidth = Math.Clamp((int)Math.Ceiling(Width * VisualTreeHelper.GetDpi(this).DpiScaleX), 16, _m.CanvasWidth);
-            bi.UriSource = new Uri(Path.Combine(_m.Dir, file)); bi.EndInit(); bi.Freeze(); b = bi;
-        }
-        catch (Exception e) { Log.Error("frame", e); return null; } // 坏帧：保留上一帧
-        _cache[file] = b; _lru.AddLast(file);
-        while (_lru.Count > CacheLimit) { _cache.Remove(_lru.First!.Value); _lru.RemoveFirst(); }
-        return b;
-    }
-    private void ClearCache() { _cache.Clear(); _lru.Clear(); }
 
     // ---- 鼠标 ----
-    private Zone ZoneAt(Point p) => GestureRecognizer.Hit(_act.Zones, p.X / PixelsPerCanvas, p.Y / PixelsPerCanvas, _bellyUp, _carrying);
+    private Zone ZoneAt(Point p) => GestureRecognizer.Hit(_p.Zones, p.X / PixelsPerCanvas, p.Y / PixelsPerCanvas, BellyUp, _carrying);
 
     private void OnDown(object s, MouseButtonEventArgs e)
     {
@@ -192,21 +179,17 @@ internal sealed class PetWindow : Window
         switch (_g.Move(ZoneAt(p), p.X, p.Y, Environment.TickCount64))
         {
             case Gesture.Drag: _dragging = true; DragStarted?.Invoke(); break;
-            case Gesture.PetHead or Gesture.RubBelly when IsBusyTouching: break;
-            case Gesture.PetHead: Emit(Gesture.PetHead); break;
-            case Gesture.RubBelly: Emit(Gesture.RubBelly); break;
+            case Gesture.PetHead: Gestured?.Invoke(Gesture.PetHead); break;
+            case Gesture.RubBelly: Gestured?.Invoke(Gesture.RubBelly); break;
         }
     }
-    private bool IsBusyTouching => Current is "petHead" or "bellyRub" or "lieDown" or "rollBack";
 
     private void OnUp(object s, MouseButtonEventArgs e)
     {
         var g = _g.Up(Environment.TickCount64);
         ReleaseMouseCapture();
-        if (g != Gesture.None) Emit(g);
+        if (g != Gesture.None) Gestured?.Invoke(g);
     }
-
-    private void Emit(Gesture g) { if (_bellyUp) { _belly.Stop(); _belly.Start(); } Gestured?.Invoke(g); }
 
     private static Canvas Envelope()
     {
@@ -244,7 +227,7 @@ internal sealed class BallPlay
             Left = dir < 0 ? -200 : pawX - 8 - Ball.Radius, Right = dir < 0 ? pawX + 8 + Ball.Radius : pet.Width + 200
         };
         b.Top = Math.Max(b.Top, (m.Work.Y - _origin.Y) / _scale);
-        _s = new(b, pawX, dir);
+        _s = new(b, pawX, dir, null, pet.Manifest.Actions[pet.Manifest.Resolve("pounce")].Frames.Sum(f => f.Ms) / 1000.0);
         _w = new Window
         {
             Width = Ball.Radius * 2 + 2, Height = Ball.Radius * 2 + 2, WindowStyle = WindowStyle.None, AllowsTransparency = true, Background = Brushes.Transparent,
@@ -268,9 +251,9 @@ internal sealed class BallPlay
         if (_shown == _s.Phase) return; _shown = _s.Phase;
         switch (_shown)
         {
-            case PlayPhase.Watch: _pet.Play("watch"); break;
-            case PlayPhase.Crouch: _pet.Play("crouch"); break;
-            case PlayPhase.Pounce: _pet.Play("pounce", () => { if (!_ended) { _s.PounceEnded(); Sync(); } }); break;
+            case PlayPhase.Watch: _pet.Sustain("watch"); break;
+            case PlayPhase.Crouch: _pet.Sustain("crouch"); break;
+            case PlayPhase.Pounce: _pet.Once("pounce", () => { if (!_ended) { _s.PounceEnded(); Sync(); } }); break;
         }
     }
 

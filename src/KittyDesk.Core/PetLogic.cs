@@ -37,6 +37,9 @@ public sealed class PetManifest
         var m = System.Text.Json.JsonSerializer.Deserialize<PetManifest>(File.ReadAllText(Path.Combine(dir, "pet.json")), Json.Options)
                 ?? throw new FormatException("pet.json 是空的。");
         m.Dir = Path.GetFullPath(dir);
+        // 手写的清单可能留空，统一成空集合，后面不用处处判断。
+        m.Actions = (m.Actions ?? []).Where(x => x.Value is not null).ToDictionary(); m.Name ??= ""; m.Facing ??= ""; m.Anchor ??= new();
+        foreach (var a in m.Actions.Values) a.Frames = [.. (a.Frames ?? []).Where(f => f is not null && !string.IsNullOrWhiteSpace(f.File))];
         return m;
     }
 
@@ -54,7 +57,7 @@ public sealed class PetManifest
                 for (var i = 0; i < Math.Min(a.Count, 600); i++) a.Frames.Add(new() { File = pat.Replace("{n}", i.ToString("000")), Ms = a.FrameMs });
             a.Frames.RemoveAll(f =>
             {
-                var full = Path.GetFullPath(Path.Combine(Dir, f.File));
+                string full; try { full = Path.GetFullPath(Path.Combine(Dir, f.File)); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { err.Add($"{id}：有一帧的文件名无效。"); return true; }
                 // 清单里的路径不能跑出素材目录。
                 if (!full.StartsWith(Dir + Path.DirectorySeparatorChar, StringComparison.Ordinal)) { err.Add($"{id}：{f.File} 指向素材目录之外。"); return true; }
                 if (File.Exists(full)) return false;
@@ -64,7 +67,8 @@ public sealed class PetManifest
             if (a.Next is { } n && !Actions.ContainsKey(n)) warn.Add($"{id}：结束动作 {n} 不存在，改为 idle。");
         }
         if (!Has("idle")) err.Add("至少要有 idle（趴着等她）这个动作。");
-        foreach (var k in KnownActions) if (!Has(k)) warn.Add($"{k}：还没有素材，会用“{Resolve(k)}”代替。");
+        else if (Actions["idle"].Zones?.Head is not { W: > 0, H: > 0 }) warn.Add("idle：没有头部点击区（zones.head），点头不会有反应。");
+        foreach (var k in KnownActions) if (!Has(k)) warn.Add(Resolve(k) == "idle" ? $"{k}：还没有素材，暂时不会出现。" : $"{k}：还没有素材，会用“{Resolve(k)}”代替。");
         return (err, warn);
     }
 }
@@ -220,7 +224,7 @@ public sealed class Ball
 public enum PlayPhase { Watch, Crouch, Pounce, Recover, Done }
 
 /// <summary>玩球的流程：先注视，球慢下来再伏低，扑出；只有爪子碰到球的那一帧才改变球速。</summary>
-public sealed class PlaySession(Ball ball, double pawX, int dir, Random? rng = null)
+public sealed class PlaySession(Ball ball, double pawX, int dir, Random? rng = null, double pounceSeconds = 1)
 {
     public const double Reach = 46, MaxSeconds = 25; public const int MaxBats = 4;
     private readonly Random _rng = rng ?? Random.Shared;
@@ -243,6 +247,8 @@ public sealed class PlaySession(Ball ball, double pawX, int dir, Random? rng = n
         }
         if (Phase == PlayPhase.Watch && _phaseT > 0.7 && Ball.Slow && Math.Abs(Ball.X - pawX) < Reach * 3) Set(PlayPhase.Crouch);
         else if (Phase == PlayPhase.Crouch && _phaseT > 0.45 && InReach && Ball.Slow) Set(PlayPhase.Pounce);
+        // 扑球本该由动画结束来收尾。回调没来时自己结束，不能一直等下去。
+        else if (Phase == PlayPhase.Pounce && _phaseT > pounceSeconds + 1) PounceEnded();
         if (_t > MaxSeconds && Phase != PlayPhase.Pounce) Set(PlayPhase.Done);
     }
 

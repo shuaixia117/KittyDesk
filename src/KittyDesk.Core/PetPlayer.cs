@@ -1,0 +1,161 @@
+namespace KittyDesk.Core;
+
+/// <summary>
+/// 播放状态机：决定现在是哪个动作、第几帧、下一次什么时候变。不认识窗口和图片，时间由外部给，便于测试。
+/// 动作只有两种播法：Sustain 是静息姿态，一直循环；Once 播一轮就结束，与素材里写没写 loop 无关。
+/// </summary>
+public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? rng = null)
+{
+    private const double ReducedHoldMs = 1100, StillMs = 4000, BellyMs = 12000, MaxLagMs = 250;
+    private const int MaxChain = 4;
+    private readonly Random _rng = rng ?? Random.Shared;
+    private PetManifest _m = manifest;
+    private Action? _done; private bool _active, _sustain, _dozing, _carrying; private int _chain;
+    private double? _frameDue, _restDue, _bellyDue;
+
+    /// <summary>每一帧都会通知，包括迟到时补上的帧。玩球靠它对上爪子碰到球的那一帧。</summary>
+    public event Action<string, int>? FrameShown;
+    /// <summary>画面或下一次计时有变化。</summary>
+    public event Action? Changed;
+
+    public string Current { get; private set; } = "idle";
+    public PetAction Action { get; private set; } = new();
+    public int Index { get; private set; }
+    /// <summary>每次开始一个动作加一。</summary>
+    public int Serial { get; private set; }
+    public bool BellyUp { get; private set; }
+    public bool Playing { get; set; }
+    public bool Reduced { get; private set; }
+    public bool CanPlayBall => _m.Resolve("pounce") != "idle";
+    public double? NextDue => new[] { _frameDue, _restDue, _bellyDue }.Min();
+
+    /// <summary>动作没写点击区时沿用同一姿势的点击区；睡着和翻身时姿势不同，不借用。</summary>
+    public Zones? Zones => Action.Zones ?? (BellyUp ? Of("belly").Zones : Current is "sleep" or "rollBack" ? null : Of("idle").Zones);
+
+    private PetAction Of(string name) => _m.Actions[_m.Resolve(name)];
+    private string Base => _carrying ? "carry" : BellyUp ? "belly" : _dozing ? "sleep" : "idle";
+    private bool Turning => !_sustain && Current is "lieDown" or "rollBack";
+
+    public void SetManifest(PetManifest m) { var on = _active; SetActive(false); _m = m; SetActive(on); }
+
+    public void SetActive(bool on)
+    {
+        _active = on; _frameDue = _restDue = _bellyDue = null; _done = null; BellyUp = false;
+        if (on) Start(_m.Resolve(Base), true, null); else Changed?.Invoke();
+    }
+
+    public void SetMood(bool dozing, bool reduced, bool carrying)
+    {
+        var restyle = Reduced != reduced; var same = !restyle && _dozing == dozing && _carrying == carrying;
+        (_dozing, Reduced, _carrying) = (dozing, reduced, carrying);
+        if (same || !_active || BellyUp || Playing || !_sustain) return;
+        if (restyle) Start(_m.Resolve(Base), true, null); else Rest();
+    }
+
+    /// <summary>回到当前该有的静息姿态。已经在这个姿态就不动。</summary>
+    public void Rest() => Sustain(Base);
+
+    public void Sustain(string name)
+    {
+        if (!_active) return;
+        var a = _m.Resolve(name);
+        if (_sustain && Current == a) return;
+        Start(a, true, null);
+    }
+
+    /// <summary>播一轮后回调。没有素材、窗口隐藏时立即回调，等待它的流程不会卡住。</summary>
+    public void Once(string name, Action? done)
+    {
+        if (!_active) { done?.Invoke(); return; }
+        var a = _m.Resolve(name);
+        if (a == "idle") { if (done is null) Rest(); else done(); return; }
+        _chain = 0; Start(a, false, done);
+    }
+
+    /// <summary>
+    /// 对互动作出反应，返回是否真的有反应。素材缺到只剩静息姿态时忽略；同一个反应没播完时不从头再来。
+    /// touch 表示来自鼠标，侧躺和翻身途中不打断。
+    /// </summary>
+    public bool Interact(string name, bool touch = true)
+    {
+        if (!_active) return false;
+        if (BellyUp && _bellyDue is not null) _bellyDue = clock() + BellyMs;
+        var a = _m.Resolve(name);
+        if (a == "idle" || a == _m.Resolve(Base) || !_sustain && Current == a || touch && Turning) return false;
+        _chain = 0; Start(a, false, null); return true;
+    }
+
+    /// <summary>设置页预览：循环动作持续播放，直到点“回到平时”。</summary>
+    public void Preview(string name) { var a = _m.Resolve(name); if (a == "idle") Rest(); else if (_m.Actions[a].Loop) Sustain(a); else Once(a, Rest); }
+
+    public void RevealBelly()
+    {
+        if (!_active || BellyUp || Turning || _m.Resolve("belly") == "idle") return;
+        BellyUp = true; _bellyDue = clock() + BellyMs; Once("lieDown", () => Sustain("belly"));
+    }
+
+    public void EndBelly() { if (!BellyUp) return; BellyUp = false; _bellyDue = null; Once("rollBack", Rest); }
+
+    private void Start(string resolved, bool sustain, Action? done)
+    {
+        Current = resolved; Action = _m.Actions[resolved]; _sustain = sustain; _done = done; _frameDue = _restDue = null;
+        Index = Reduced && !sustain ? Action.Frames.Count / 2 : 0; // 减少动态：只切到代表姿势，停一下就回去
+        var s = ++Serial; Show(); if (s != Serial) return;
+        Schedule(clock()); Changed?.Invoke();
+    }
+
+    private void Show() => FrameShown?.Invoke(Current, Index);
+
+    private void Schedule(double from)
+    {
+        if (Reduced) { if (!_sustain) _frameDue = from + ReducedHoldMs; }
+        else if (_sustain && Action.Frames.Count == 1) _restDue = from + StillMs;
+        else _frameDue = from + Action.Frames[Index].Ms;
+    }
+
+    /// <summary>到点后调用。计时器迟到时按原定时刻推进，节奏不会越拖越慢；迟到太久（例如睡眠）就从现在接着播。</summary>
+    public void Tick()
+    {
+        var n = clock();
+        if (_bellyDue <= n) { _bellyDue = n + BellyMs; if (BellyUp && _sustain) EndBelly(); }
+        if (_restDue <= n) { _restDue = null; Ambient(); }
+        while (_frameDue is { } due && due <= n) { _frameDue = null; Advance(n - due > MaxLagMs ? n : due); }
+        Changed?.Invoke();
+    }
+
+    private void Advance(double at)
+    {
+        if (!_sustain && (Reduced || Index + 1 >= Action.Frames.Count)) { Finish(); return; }
+        var wrapped = Index + 1 >= Action.Frames.Count; Index = wrapped ? 0 : Index + 1;
+        var s = Serial; Show(); if (s != Serial) return;
+        if (wrapped && RestRange() is { } r) _restDue = at + _rng.Next(r.Min, r.Max + 1);
+        else _frameDue = at + Action.Frames[Index].Ms;
+    }
+
+    /// <summary>静息动作两轮之间的停顿。用一次性动作顶替时没有写停顿，给一个默认值，避免连着重复。</summary>
+    private (int Min, int Max)? RestRange()
+    {
+        if (Action.RestMs is { Length: 2 } r) { int a = Math.Clamp(r[0], 200, 600_000), b = Math.Clamp(r[1], 200, 600_000); return (Math.Min(a, b), Math.Max(a, b)); }
+        return Action.Loop ? null : (2500, 6000);
+    }
+
+    private void Finish()
+    {
+        var d = _done; _done = null;
+        if (d is not null) { d(); return; }
+        var next = Action.Next is { } n ? _m.Resolve(n) : "idle";
+        if (next == "idle" || next == _m.Resolve(Base) || next == Current || ++_chain > MaxChain) Start(_m.Resolve(Base), true, null);
+        else Start(next, false, null);
+    }
+
+    /// <summary>静止一会儿后，要么再呼吸一轮，要么眨眼、动耳朵、摆尾尖。</summary>
+    private void Ambient()
+    {
+        if (Current == "idle" && Base == "idle" && !Playing && _rng.NextDouble() < .62)
+        {
+            var pick = new[] { "blink", "blink", "ear", "tail" }[_rng.Next(4)];
+            if (_m.Resolve(pick) == pick) { _chain = 0; Start(pick, false, null); return; }
+        }
+        Index = 0; Schedule(clock());
+    }
+}

@@ -6,6 +6,8 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="3.1.4" />
     <ProjectReference Include="../../src/KittyDesk.Core/KittyDesk.Core.csproj" />
     <None Include="../../config/profile.example.json;../../config/glossary.csv" LinkBase="config" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../assets/pets/placeholder/**" LinkBase="placeholder" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="fixtures/**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup><Using Include="Xunit" /><Using Include="KittyDesk.Core" /></ItemGroup>
 </Project>

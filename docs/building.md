@@ -44,6 +44,12 @@ dotnet publish src/KittyDesk.App -c Release
 
 结果与 Windows 上一致。需要含 Windows Desktop 组件的微软官方 SDK，部分 Linux 发行版自行编译的 SDK 不含它。
 
+素材工具的导出测试需要 Node.js 和 Playwright，会在浏览器里真实导出一次，并更新 C# 测试使用的样例包：
+
+```bash
+node tools/pet-studio/test_export.cjs tools/pet-studio/KittyDesk-2.5D.html tests/KittyDesk.Tests/fixtures/studio-export.zip
+```
+
 ## 测试用的启动参数
 
 | 参数 | 作用 |
@@ -61,4 +67,5 @@ dotnet publish src/KittyDesk.App -c Release
 | `tests/KittyDesk.Tests` | 自动化测试 |
 | `assets/pets/placeholder` | 占位猫的帧和动作清单 |
 | `tools/placeholder-cat` | 绘制占位猫的脚本 |
+| `tools/pet-studio` | 素材工具（单个网页）和它的导出测试 |
 | `third_party` | 英文识别数据、VC++ 运行库和许可证 |

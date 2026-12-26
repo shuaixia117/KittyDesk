@@ -50,7 +50,7 @@ internal sealed class AppController : IDisposable
         Autostart.Set(Profile.Pet.StartWithWindows);   // 程序换过位置时顺带更新路径
 
         var bad = ApplyHotkeys();
-        if (_store.IsFirstRun && !quiet) _pet.Dispatcher.BeginInvoke(() => Say(Profile.FirstMeeting, 14, new("好呀", () => _pet.Play("petHead"), true), new("看看设置", () => OpenSettings())), DispatcherPriority.ContextIdle);
+        if (_store.IsFirstRun && !quiet) _pet.Dispatcher.BeginInvoke(() => Say(Profile.FirstMeeting, 14, new("好呀", () => _pet.Interact("petHead", false), true), new("看看设置", () => OpenSettings())), DispatcherPriority.ContextIdle);
         else if (bad.Count > 0) _pet.Dispatcher.BeginInvoke(() => HotkeyConflict(bad), DispatcherPriority.ContextIdle);
 
         _clock.Tick += (_, _) => OnClock(); ScheduleClock(); _pet.Dispatcher.BeginInvoke(OnClock, DispatcherPriority.ApplicationIdle);
@@ -86,11 +86,11 @@ internal sealed class AppController : IDisposable
         _play?.Stop(); _active = d;
         var o = d.Occurrence; var min = Profile.ReminderDefaults.SnoozeMinutes; var goodnight = d.Reminder.Action == Reminder.GoodnightAction;
         var act = d.Reminder.Action switch { "stretch" or Reminder.GoodnightAction => "stretch", "paw" => "paw", _ => "lookUp" };
-        _pet.EndBelly(); _pet.Play(act);
+        _pet.EndBelly(); _pet.Interact(act, false);
         var tail = new[] { new BubbleButton($"稍后 {min} 分钟", () => _reminders.Snooze(o, Now, min)), new BubbleButton("今天跳过", () => _reminders.SkipToday(o)) };
         BubbleButton[] head = goodnight
-            ? [new("留一句", () => { _reminders.Complete(o); WriteNote(); }, true), new("直接晚安", () => { _reminders.Complete(o); _pet.Play("blink"); })]
-            : [new("已完成", () => { _reminders.Complete(o); _pet.Play("blink"); }, true)];
+            ? [new("留一句", () => { _reminders.Complete(o); WriteNote(); }, true), new("直接晚安", () => { _reminders.Complete(o); _pet.Interact("blink", false); })]
+            : [new("已完成", () => { _reminders.Complete(o); _pet.Interact("blink", false); }, true)];
         // 没理它就自己收起来，记录仍是“提示过”，不会当成完成。
         _bubble.Show(Call(d.Message), 120, () => _active = null, [.. head, .. tail]);
     }
@@ -154,12 +154,12 @@ internal sealed class AppController : IDisposable
         if (_play is not null) return;
         switch (g)
         {
-            case Gesture.PetHead: _pet.Play("petHead"); Purr(); break;
+            case Gesture.PetHead: if (_pet.Interact("petHead")) Purr(); break;
             case Gesture.RevealBelly: if (!_pet.BellyUp) _pet.RevealBelly(); else _pet.EndBelly(); break;
-            case Gesture.RubBelly: _pet.Play("bellyRub"); Purr(); break;
-            case Gesture.PawTap: if (!_pet.BellyUp) _pet.Play("paw"); break;
-            case Gesture.TriplePaw: if (Profile.UsableLetters.Count > 0) OpenLetter(); else _pet.Play("paw"); break;
-            case Gesture.Tap: if (!_pet.BellyUp && !_letterFromCat) _pet.Play("lookUp"); break;
+            case Gesture.RubBelly: if (_pet.Interact("bellyRub")) Purr(); break;
+            case Gesture.PawTap: if (!_pet.BellyUp) _pet.Interact("paw"); break;
+            case Gesture.TriplePaw: if (Profile.UsableLetters.Count > 0) OpenLetter(); else _pet.Interact("paw"); break;
+            case Gesture.Tap: if (!_pet.BellyUp && !_letterFromCat) _pet.Interact("lookUp"); break;
             case Gesture.OpenNote: OpenMorningNote(); break;
         }
     }
@@ -168,7 +168,7 @@ internal sealed class AppController : IDisposable
     private void TogglePlay()
     {
         if (_play is not null) { _play.Stop(); return; }
-        if (!_surface.PetVisible || Reduced) return;
+        if (!_surface.PetVisible || Reduced || !_pet.CanPlayBall) return;
         _bubble.Close(); _pet.EndBelly(); _play = new(_pet); _play.Ended += () => _play = null; _play.Start();
     }
 
@@ -178,7 +178,7 @@ internal sealed class AppController : IDisposable
         Ui.PlaceWindow(w, Native.Rect(_pet), (a, ww, h, area, s) => ScreenMath.PlaceAbove(a, ww, h, area, (int)(-(_pet.HeadRoom + 4) * s)));
         Native.SetForegroundWindow(Native.Handle(w)); w.Activate();
     }
-    private void WriteNote() => ShowNear(NoteViews.Write(_notes, () => Now, Profile.CatName, () => { _pet.Play("blink"); Say("收好啦，明天给你。", 5); }));
+    private void WriteNote() => ShowNear(NoteViews.Write(_notes, () => Now, Profile.CatName, () => { _pet.Interact("blink", false); Say("收好啦，明天给你。", 5); }));
     private void ReadNotes() => ShowNear(NoteViews.Read(_notes, Now, false));
     private void OpenLetter() { if (_letters.Draw(Profile) is { } l) { _bubble.Close(); ShowNear(LetterView.Create(l, Profile.Nickname, Profile.Signature)); } }
 
@@ -195,7 +195,7 @@ internal sealed class AppController : IDisposable
         {
             Add("留一张便签", WriteNote); if (_notes.All.Count > 0) Add("看看便签", ReadNotes);
             if (Profile.UsableLetters.Count > 0) Add("拆小纸条", OpenLetter);
-            if (_surface.PetVisible) Add(_play is null ? "玩球" : "收球", TogglePlay, on: !Reduced || _play is not null);
+            if (_surface.PetVisible) Add(_play is not null ? "收球" : _pet.CanPlayBall ? "玩球" : "玩球（还缺扑球动作）", TogglePlay, on: !Reduced && _pet.CanPlayBall || _play is not null);
             Add("专注（小猫去睡）", () => { _focus = !_focus; ApplyMood(); }, check: _focus); Sep();
         }
         Add("组会模式", () => SetMeeting(!_surface.Meeting), k.Meeting, _surface.Meeting);
@@ -217,7 +217,7 @@ internal sealed class AppController : IDisposable
                 case AppCommand.Settings: OpenSettings(); break;
                 case AppCommand.Play: TogglePlay(); break;
                 case AppCommand.Exit: Exit(); break;
-                case AppCommand.Show: if (_surface.Meeting || _surface.Capturing) break; if (_surface.UserHidden) ToggleHidden(); PlacePet(); _pet.Play("lookUp"); break;
+                case AppCommand.Show: if (_surface.Meeting || _surface.Capturing) break; if (_surface.UserHidden) ToggleHidden(); PlacePet(); _pet.Interact("lookUp", false); break;
             }
         }
         catch (Exception e) { Log.Error("command " + c, e); Recover(); }
@@ -334,8 +334,10 @@ internal sealed class AppController : IDisposable
         _reminders.OnRemindersEdited(Now, Profile, p);
         p.Pet.Placement = Profile.Pet.Placement; p.Pet.Hidden = Profile.Pet.Hidden;
         var skin = p.Pet.SkinId != Profile.Pet.SkinId; var size = p.Pet.HeightDip != Profile.Pet.HeightDip || skin;
+        var pet = !skin ? null : p.Pet.SkinId is { } id ? TryLoadPet(SkinDir(id)) : LoadPet(null);
+        if (skin && pet is null) { p.Pet.SkinId = Profile.Pet.SkinId; Say("新素材读不出来，先继续用现在的猫。", 8); }
         Profile = p; SaveProfile(); Autostart.Set(p.Pet.StartWithWindows);
-        if (skin) _pet.SetManifest(LoadPet(p.Pet.SkinId));
+        if (pet is not null) _pet.SetManifest(pet);
         if (size) ResizePet();
         ApplyMood(); _host.SetTip(Tip);
         return ApplyHotkeys();
@@ -357,16 +359,21 @@ internal sealed class AppController : IDisposable
     private static string BuiltInPet => Path.Combine(AppContext.BaseDirectory, "pets", "placeholder");
     private PetManifest LoadPet(string? skin)
     {
-        foreach (var dir in new[] { skin is null ? null : Path.Combine(_store.PetsDir, Path.GetFileName(skin)), Path.Combine(AppContext.BaseDirectory, "pets", "gift"), BuiltInPet })
-        {
-            if (dir is null || !File.Exists(Path.Combine(dir, "pet.json"))) continue;
-            try { var m = PetManifest.Load(dir); if (m.Validate().Errors.Count == 0) return m; Log.Info("pet-invalid"); }
-            catch (Exception e) { Log.Error("pet-load", e); }
-        }
+        foreach (var dir in new[] { skin is null ? null : SkinDir(skin), Path.Combine(AppContext.BaseDirectory, "pets", "gift"), BuiltInPet })
+            if (dir is not null && TryLoadPet(dir) is { } m) return m;
         throw new FileNotFoundException("pets/placeholder");
     }
-    public void PreviewAction(string a) { _play?.Stop(); _pet.EndBelly(); _pet.Play(a, _pet.Manifest.Actions[_pet.Manifest.Resolve(a)].Loop ? null : _pet.Rest); }
-    public void PreviewReminder(Reminder r) { if (_surface.CanNotify) { _pet.Play(r.Action == "stretch" || r.Action == Reminder.GoodnightAction ? "stretch" : r.Action); _bubble.Show(Call(r.Messages.FirstOrDefault(m => m.Trim() != "") ?? r.Label), 12, null, new BubbleButton("这是预览，不会记录", () => { })); } }
+    private string SkinDir(string id) => Path.Combine(_store.PetsDir, Path.GetFileName(id));
+    /// <summary>清单有错或待机首帧打不开时返回空，由调用方换用别的素材。</summary>
+    private static PetManifest? TryLoadPet(string dir)
+    {
+        if (!File.Exists(Path.Combine(dir, "pet.json"))) return null;
+        try { var m = PetManifest.Load(dir); if (PetImport.IsUsable(m)) return m; Log.Info("pet-invalid"); }
+        catch (Exception e) { Log.Error("pet-load", e); }
+        return null;
+    }
+    public void PreviewAction(string a) { _play?.Stop(); _pet.EndBelly(); _pet.Preview(a); }
+    public void PreviewReminder(Reminder r) { if (_surface.CanNotify) { _pet.Interact(r.Action == "stretch" || r.Action == Reminder.GoodnightAction ? "stretch" : r.Action, false); _bubble.Show(Call(r.Messages.FirstOrDefault(m => m.Trim() != "") ?? r.Label), 12, null, new BubbleButton("这是预览，不会记录", () => { })); } }
 
     // ---------- 模拟次日 ----------
     /// <summary>只在内存里把时间拨到明早，结束后丢弃期间的一切改动。</summary>

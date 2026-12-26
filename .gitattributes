@@ -11,3 +11,6 @@
 *.ico binary
 *.traineddata binary
 docs/user-guide.txt text eol=crlf
+*.zip binary
+*.html text eol=lf
+*.cjs text eol=lf
