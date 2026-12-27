@@ -79,6 +79,8 @@ public sealed class PetSettings
     public bool StartWithWindows { get; set; }
     /// <summary>导入的素材目录名；空 = 占位猫。</summary>
     public string? SkinId { get; set; }
+    /// <summary>多视角素材上次选的方向；空 = 素材的默认方向。</summary>
+    public string? View { get; set; }
     public bool Hidden { get; set; }
     public PetPlacement? Placement { get; set; }
 }

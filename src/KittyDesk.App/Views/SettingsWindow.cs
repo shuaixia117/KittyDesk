@@ -184,7 +184,7 @@ internal sealed class SettingsWindow : Window
     private UIElement Skins()
     {
         var m = _c.Pet; var report = Ui.Text("", style: "Dim", m: new(0, 8, 0, 0));
-        void Describe(PetManifest x) { var (e, w) = x.Validate(); report.Text = (e.Count == 0 ? "" : "需要修正：\n" + Lines(e) + "\n") + (w.Count == 0 ? "动作齐全。" : "提醒：\n" + Lines(w)); }
+        void Describe(PetPack x) { var (e, w) = x.Validate(); report.Text = (e.Count == 0 ? "" : "需要修正：\n" + Lines(e) + "\n") + (w.Count == 0 ? "动作齐全。" : "提醒：\n" + Lines(w)); }
         static string Lines(List<string> x) => string.Join("\n", x.Take(20)) + (x.Count > 20 ? $"\n……另有 {x.Count - 20} 条" : "");
         Describe(m);
         var acts = new WrapPanel(); var names = new Dictionary<string, string> { ["idle"] = "趴着", ["blink"] = "眨眼", ["ear"] = "动耳朵", ["tail"] = "摆尾尖", ["lookUp"] = "抬头", ["petHead"] = "摸头", ["stretch"] = "伸懒腰", ["paw"] = "抬爪", ["sleep"] = "睡觉", ["lieDown"] = "侧躺", ["belly"] = "露肚子", ["bellyRub"] = "揉肚子", ["rollBack"] = "翻回来", ["watch"] = "盯球", ["crouch"] = "伏低", ["pounce"] = "扑球", ["carry"] = "叼信" };

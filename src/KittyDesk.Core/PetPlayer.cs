@@ -27,17 +27,20 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
     public bool Playing { get; set; }
     public bool Reduced { get; private set; }
     public bool CanPlayBall => _m.Resolve("pounce") != "idle";
+    /// <summary>可以换方向：窗口可见，处在静息姿态，没有侧躺、转身或玩球。</summary>
+    public bool AtRest => _active && _sustain && !BellyUp && !Playing && Current == _m.Resolve(Base);
     public double? NextDue => new[] { _frameDue, _restDue, _bellyDue }.Min();
 
     /// <summary>当前情形下接下来可能播放的动作的图片，按需要的先后排列，供提前解码。</summary>
     public IEnumerable<string> Upcoming => (Playing ? ["watch", "crouch", "pounce", Base] : BellyUp ? ["belly", "bellyRub", "rollBack", "idle"] : new[] { Base, "petHead" }).SelectMany(a => Of(a).Frames).Select(f => f.File);
 
     /// <summary>动作没写点击区时沿用同一姿势的点击区；睡着和翻身时姿势不同，不借用。</summary>
-    public Zones? Zones => Action.Zones ?? (BellyUp ? Of("belly").Zones : Current is "sleep" or "rollBack" ? null : Of("idle").Zones);
+    public Zones? Zones => Action.Zones ?? (BellyUp ? Of("belly").Zones : Current is "sleep" or "rollBack" || Current.StartsWith(TurnPrefix) ? null : Of("idle").Zones);
 
     private PetAction Of(string name) => _m.Actions[_m.Resolve(name)];
     private string Base => _carrying ? "carry" : BellyUp ? "belly" : _dozing ? "sleep" : "idle";
-    private bool Turning => !_sustain && Current is "lieDown" or "rollBack";
+    private const string TurnPrefix = "turns.";
+    private bool Turning => !_sustain && (Current is "lieDown" or "rollBack" || Current.StartsWith(TurnPrefix));
 
     public void SetManifest(PetManifest m) { var on = _active; SetActive(false); _m = m; SetActive(on); }
 
@@ -57,6 +60,19 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
 
     /// <summary>回到当前该有的静息姿态。已经在这个姿态就不动。</summary>
     public void Rest() => Sustain(Base);
+
+    /// <summary>停在预览的循环动作上时回到静息姿态，不打断正在播的一次性动作和玩球。</summary>
+    public void Settle() { if (_sustain && !Playing) Rest(); }
+
+    /// <summary>播转身动画，播完回调。没有素材、减少动态或正在做别的动作时返回 false。</summary>
+    public bool Turn(string to, Action done)
+    {
+        if (!AtRest || Reduced || !_m.Turns.TryGetValue(to, out var a) || a.Frames.Count == 0) return false;
+        Begin(TurnPrefix + to, a, false, done); return true;
+    }
+
+    /// <summary>换到清单 m 后最先显示的图，供切换前先解码。action 为空表示静息姿态。</summary>
+    public string First(PetManifest m, string? action = null, bool sustain = false) { var id = m.Resolve(action ?? Base); var a = m.Actions[id]; return a.Frames[Entry(id, a, sustain || action is null)].File; }
 
     public void Sustain(string name)
     {
@@ -100,11 +116,14 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
 
     public void EndBelly() { if (!BellyUp) return; BellyUp = false; _bellyDue = null; if (Reduced) Rest(); else Once("rollBack", Rest); }
 
-    private void Start(string resolved, bool sustain, Action? done)
+    private void Start(string resolved, bool sustain, Action? done) => Begin(resolved, _m.Actions[resolved], sustain, done);
+
+    // 减少动态：只切到代表姿势，停一下就回去。翻身的中间帧不是能停住的姿势，用最后一帧。
+    private int Entry(string id, PetAction a, bool sustain) => !Reduced || sustain ? 0 : id is "lieDown" or "rollBack" ? a.Frames.Count - 1 : a.Frames.Count / 2;
+
+    private void Begin(string id, PetAction a, bool sustain, Action? done)
     {
-        Current = resolved; Action = _m.Actions[resolved]; _sustain = sustain; _done = done; _frameDue = _restDue = null;
-        // 减少动态：只切到代表姿势，停一下就回去。翻身的中间帧不是能停住的姿势，用最后一帧。
-        Index = !Reduced || sustain ? 0 : resolved is "lieDown" or "rollBack" ? Action.Frames.Count - 1 : Action.Frames.Count / 2;
+        Current = id; Action = a; _sustain = sustain; _done = done; _frameDue = _restDue = null; Index = Entry(id, a, sustain);
         var s = ++Serial; Show(); if (s != Serial) return;
         Schedule(clock()); Changed?.Invoke();
     }

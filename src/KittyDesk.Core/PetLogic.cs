@@ -17,6 +17,14 @@ public sealed class PetManifest
     public string Facing { get; set; } = "left";
     public Pt Anchor { get; set; } = new();
     public Dictionary<string, PetAction> Actions { get; set; } = [];
+    /// <summary>
+    /// 转到相邻方向的真实转身动画，键是目标方向。画在这个方向的画布上，首帧接本方向的待机，末帧接目标方向的待机。
+    /// 没有就直接切换到目标方向，那不是转身。
+    /// </summary>
+    public Dictionary<string, PetAction> Turns { get; set; } = [];
+    /// <summary>多视角索引：方向名到子文件夹。写了它，这份清单就只是索引，见 <see cref="PetPack"/>。</summary>
+    public Dictionary<string, string>? Views { get; set; }
+    public string? DefaultView { get; set; }
     [JsonIgnore] public string Dir { get; set; } = "";
     /// <summary>最近一次检查中跳过和停用的记录，写进日志用。只含动作名和包内的相对路径。</summary>
     [JsonIgnore] public List<string> Log { get; } = [];
@@ -38,7 +46,7 @@ public sealed class PetManifest
         return Has(alt) ? alt : "idle";
     }
 
-    private bool Has(string a) => Actions.TryGetValue(a, out var x) && x.Frames.Count > 0;
+    public bool Has(string a) => Actions.TryGetValue(a, out var x) && x.Frames.Count > 0;
 
     public static PetManifest Load(string dir)
     {
@@ -46,8 +54,8 @@ public sealed class PetManifest
                 ?? throw new FormatException("pet.json 是空的。");
         m.Dir = Path.GetFullPath(dir);
         // 手写的清单可能留空，统一成空集合，后面不用处处判断。
-        m.Actions = (m.Actions ?? []).Where(x => x.Value is not null).ToDictionary(); m.Name ??= ""; m.Facing ??= ""; m.Anchor ??= new();
-        foreach (var a in m.Actions.Values) a.Frames ??= [];
+        m.Actions = (m.Actions ?? []).Where(x => x.Value is not null).ToDictionary(); m.Turns = (m.Turns ?? []).Where(x => x.Value is not null).ToDictionary(); m.Name ??= ""; m.Facing ??= ""; m.Anchor ??= new();
+        foreach (var a in m.Actions.Values.Concat(m.Turns.Values)) a.Frames ??= [];
         return m;
     }
 
@@ -55,15 +63,16 @@ public sealed class PetManifest
     /// 返回必须修正的错误和供参考的提醒，同时把不能用的帧剔除。缺帧分三级：少量时跳过；缺得多或缺触球帧时停用这个动作，
     /// 由 <see cref="Resolve"/> 退回替代动作或待机；待机本身不能用时整包作废。可以重复调用，每次都从清单原样算起。
     /// </summary>
-    public (List<string> Errors, List<string> Warnings) Validate()
+    /// <param name="partial">这是多视角包里的一个方向。缺动作和点击区属于正常，由整包一起判断。</param>
+    public (List<string> Errors, List<string> Warnings) Validate(bool partial = false)
     {
         var err = new List<string>(); var other = new List<string>(); var skipped = new List<string>(); var off = new List<(string Id, PetAction A, string Files)>(); Log.Clear();
         if (CanvasWidth is < 32 or > 4096 || CanvasHeight is < 32 or > 4096) err.Add("canvasWidth / canvasHeight 应在 32 到 4096 之间。");
         if (BodyHeight <= 0 || BodyHeight > CanvasHeight) BodyHeight = CanvasHeight;
         if (Facing is not ("left" or "right")) err.Add("facing 只能是 left 或 right。");
-        foreach (var (id, a) in Actions)
+        foreach (var (id, a) in Actions.Concat(Turns.Select(t => KeyValuePair.Create("turns." + t.Key, t.Value))))
         {
-            if (!KnownActions.Contains(id)) other.Add($"{id}：不认识的动作名，不会被用到。");
+            var turn = id.StartsWith("turns."); if (!turn && !KnownActions.Contains(id)) other.Add($"{id}：不认识的动作名，不会被用到。");
             var (loss, gone) = a.Sift(id == "pounce", f =>
             {
                 string full; try { full = Path.GetFullPath(Path.Combine(Dir, f.File)); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { err.Add($"{id}：有一帧的文件名无效。"); return false; }
@@ -80,15 +89,15 @@ public sealed class PetManifest
             else off.Add((id, a, files));
         }
         if (!Has("idle")) { if (!Actions.TryGetValue("idle", out var i) || i.Disabled is null) err.Add("至少要有 idle（趴着等她）这个动作。"); }
-        else if (Actions["idle"].Zones?.Head is not { W: > 0, H: > 0 }) other.Add("idle：没有头部点击区（zones.head），点头不会有反应。");
+        else if (!partial && Actions["idle"].Zones?.Head is not { W: > 0, H: > 0 }) other.Add("idle：没有头部点击区（zones.head），点头不会有反应。");
         var warn = new List<string>();
         foreach (var (id, a, files) in off)
         {
-            var then = id == "pounce" ? "暂时不能玩球" : Resolve(id) is var r && r == "idle" ? "暂时没有反应" : $"暂用“{r}”代替"; var tail = files == "" ? "" : $"缺少：{files}";
+            var then = id.StartsWith("turns.") ? "改为直接切换方向" : partial ? "这个方向暂时不用它" : id == "pounce" ? "暂时不能玩球" : Resolve(id) is var r && r == "idle" ? "暂时没有反应" : $"暂用“{r}”代替"; var tail = files == "" ? "" : $"缺少：{files}";
             warn.Add($"{id}：{a.Disabled}，已停用，{then}。{tail}"); Log.Add($"停用 {id}：{a.Disabled}，{then}。{tail}");
         }
         warn.AddRange(skipped); warn.AddRange(other);
-        foreach (var k in KnownActions) if (!Has(k) && !(Actions.TryGetValue(k, out var x) && x.Disabled is not null)) warn.Add(Resolve(k) == "idle" ? $"{k}：还没有素材，暂时不会出现。" : $"{k}：还没有素材，会用“{Resolve(k)}”代替。");
+        if (!partial) foreach (var k in KnownActions) if (!Has(k) && !(Actions.TryGetValue(k, out var x) && x.Disabled is not null)) warn.Add(Resolve(k) == "idle" ? $"{k}：还没有素材，暂时不会出现。" : $"{k}：还没有素材，会用“{Resolve(k)}”代替。");
         return (err, warn);
     }
 }

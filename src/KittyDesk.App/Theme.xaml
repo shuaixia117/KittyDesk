@@ -165,14 +165,19 @@
     </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style TargetType="MenuItem" BasedOn="{StaticResource Base}">
+    <Setter Property="MinWidth" Value="190"/>
     <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="MenuItem">
-      <Border x:Name="b" CornerRadius="7" Padding="10,7" MinWidth="190" Background="Transparent"><DockPanel>
+      <Border x:Name="b" CornerRadius="7" Padding="10,7" MinWidth="{TemplateBinding MinWidth}" Background="Transparent"><DockPanel>
+        <Popup x:Name="PART_Popup" DockPanel.Dock="Right" PlacementTarget="{Binding ElementName=b}" Placement="Right" VerticalOffset="-6" AllowsTransparency="True" Focusable="False" IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}">
+          <Border CornerRadius="10" Padding="5" Background="{DynamicResource Card}" BorderBrush="{DynamicResource Line}" BorderThickness="1"><StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/></Border></Popup>
+        <Path x:Name="more" DockPanel.Dock="Right" Visibility="Collapsed" Data="M0 0 L4 4 L0 8" Stroke="{DynamicResource TextDim}" StrokeThickness="1.5" VerticalAlignment="Center" Margin="12,0,2,0"/>
         <Path x:Name="ck" DockPanel.Dock="Right" Visibility="Collapsed" Data="M0 4 L4 8 L11 0" Stroke="{DynamicResource Accent}" StrokeThickness="2" VerticalAlignment="Center" Margin="12,0,0,0"/>
         <TextBlock DockPanel.Dock="Right" Text="{TemplateBinding InputGestureText}" Style="{StaticResource Dim}" Margin="18,0,0,0" VerticalAlignment="Center"/>
         <ContentPresenter ContentSource="Header" VerticalAlignment="Center"/></DockPanel></Border>
       <ControlTemplate.Triggers>
         <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="b" Property="Background" Value="{DynamicResource Soft}"/></Trigger>
         <Trigger Property="IsChecked" Value="True"><Setter TargetName="ck" Property="Visibility" Value="Visible"/></Trigger>
+        <Trigger Property="HasItems" Value="True"><Setter TargetName="more" Property="Visibility" Value="Visible"/></Trigger>
         <Trigger Property="IsEnabled" Value="False"><Setter TargetName="b" Property="Opacity" Value=".45"/></Trigger>
       </ControlTemplate.Triggers></ControlTemplate></Setter.Value></Setter>
   </Style>

@@ -16,17 +16,18 @@ public static class PetImport
         try
         {
             if (!File.Exists(Path.Combine(source, "pet.json"))) return Reject(["这个文件夹里没有 pet.json。请选择直接含有它的那一层。"]);
-            var m = PetManifest.Load(source); var (err, warn) = m.Validate(); if (err.Count > 0) return Reject(err, warn, m.Log);
-            CheckImages(m, err, warn, decode); if (err.Count > 0) return Reject(err, warn, m.Log);
+            var p = PetPack.Load(source); var (err, warn) = p.Validate(); if (err.Count > 0) return Reject(err, warn, p.Log);
+            foreach (var (view, m) in p.Views) CheckImages(m, view == "" ? "" : view + " · ", err, warn, decode); if (err.Count > 0) return Reject(err, warn, p.Log);
 
             // 只复制清单里用到的帧，原片之类的其他文件不会被带进来。先写临时目录，齐了再改名。
             var name = string.Concat(new DirectoryInfo(source).Name.Split(Path.GetInvalidFileNameChars())); var id = $"{(name == "" ? "pet" : name)}-{now:MMddHHmmss}";
             for (var i = 2; Directory.Exists(Path.Combine(petsDir, id)); i++) id = $"{name}-{now:MMddHHmmss}-{i}";
             tmp = Path.Combine(petsDir, $".tmp-{Guid.NewGuid():N}"); Directory.CreateDirectory(tmp);
-            File.Copy(Path.Combine(source, "pet.json"), Path.Combine(tmp, "pet.json"));
-            foreach (var f in Files(m)) { var t = Path.Combine(tmp, f); Directory.CreateDirectory(Path.GetDirectoryName(t)!); File.Copy(Path.Combine(m.Dir, f), t, true); }
+            void Copy(string from) { var t = Path.Combine(tmp!, Path.GetRelativePath(p.Dir, from)); Directory.CreateDirectory(Path.GetDirectoryName(t)!); File.Copy(from, t, true); }
+            Copy(Path.Combine(p.Dir, "pet.json"));
+            foreach (var m in p.Views.Values) { if (p.Multi) Copy(Path.Combine(m.Dir, "pet.json")); foreach (var f in Files(m)) Copy(Path.Combine(m.Dir, f)); }
             Directory.Move(tmp, Path.Combine(petsDir, id)); tmp = null;
-            return new(id, err, warn, [.. m.Log]);
+            return new(id, err, warn, [.. p.Log]);
         }
         catch (Exception e) when (e is FormatException or System.Text.Json.JsonException) { return Reject([Explain(e)]); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return Reject([Explain(e)]); }
@@ -45,18 +46,26 @@ public static class PetImport
     };
 
     /// <summary>启动时的快速检查：清单正确、待机可用且首帧完好。能用时返回空，否则返回原因。逐张检查只在导入时做。</summary>
-    public static string? WhyUnusable(PetManifest m)
+    public static string? WhyUnusable(PetManifest m, bool partial = false)
     {
-        if (m.Validate().Errors is { Count: > 0 } err) return string.Join(" ", err.Take(5));
+        if (m.Validate(partial).Errors is { Count: > 0 } err) return string.Join(" ", err.Take(5));
         var f = m.Actions["idle"].Frames[0].File;
         try { var (w, h, _) = PngFile.Check(Path.Combine(m.Dir, f)); return w == m.CanvasWidth && h == m.CanvasHeight ? null : $"待机首帧 {f} 的尺寸是 {w}×{h}，与画布不符。"; }
         catch (Exception e) when (e is FormatException or IOException or UnauthorizedAccessException) { return $"待机首帧 {f} 打不开（{(e is FormatException ? e.Message : e.GetType().Name)}）"; }
     }
+    /// <summary>多视角包逐个方向检查，不能用的方向去掉，剩下至少一个就算能用。</summary>
+    public static string? WhyUnusable(PetPack p)
+    {
+        if (!p.Multi) { var m = p.Views[""]; var why = WhyUnusable(m); p.Log.Clear(); p.Log.AddRange(m.Log); return why; }
+        foreach (var e in p.Validate().Errors) p.Log.Add("问题 " + e);
+        foreach (var (d, m) in p.Views.ToList()) if (WhyUnusable(m, true) is { } why) p.Drop(d, why);
+        return p.Views.Count > 0 ? null : "没有一个方向能用。";
+    }
     public static bool IsUsable(PetManifest m) => WhyUnusable(m) is null;
 
-    private static List<string> Files(PetManifest m) => [.. m.Actions.Values.SelectMany(a => a.Present).Select(f => f.File).Distinct()];
+    private static List<string> Files(PetManifest m) => [.. m.Actions.Values.Concat(m.Turns.Values).SelectMany(a => a.Present).Select(f => f.File).Distinct()];
 
-    private static void CheckImages(PetManifest m, List<string> err, List<string> warn, Func<string, (int W, int H)>? decode)
+    private static void CheckImages(PetManifest m, string at, List<string> err, List<string> warn, Func<string, (int W, int H)>? decode)
     {
         var opaque = 0;
         foreach (var f in Files(m))
@@ -65,14 +74,14 @@ public static class PetImport
             try
             {
                 var (w, h, alpha) = PngFile.Check(path);
-                if (w != m.CanvasWidth || h != m.CanvasHeight) { err.Add($"{f}：尺寸是 {w}×{h}，应与画布 {m.CanvasWidth}×{m.CanvasHeight} 一致。"); continue; }
+                if (w != m.CanvasWidth || h != m.CanvasHeight) { err.Add($"{at}{f}：尺寸是 {w}×{h}，应与画布 {m.CanvasWidth}×{m.CanvasHeight} 一致。"); continue; }
                 if (!alpha) opaque++;
-                if (decode is not null && decode(path) != (w, h)) err.Add($"{f}：实际解码的尺寸不对。");
+                if (decode is not null && decode(path) != (w, h)) err.Add($"{at}{f}：实际解码的尺寸不对。");
             }
-            catch (FormatException e) { err.Add($"{f}：{e.Message}"); }
-            catch (Exception) { err.Add($"{f}：无法解码。"); }
+            catch (FormatException e) { err.Add($"{at}{f}：{e.Message}"); }
+            catch (Exception) { err.Add($"{at}{f}：无法解码。"); }
         }
-        if (opaque > 0) warn.Add($"有 {opaque} 张图没有透明通道，桌面上会看到方形底色。");
+        if (opaque > 0) warn.Add($"{at}有 {opaque} 张图没有透明通道，桌面上会看到方形底色。");
     }
 }
 

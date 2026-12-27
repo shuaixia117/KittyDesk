@@ -59,6 +59,13 @@ dotnet test tests\KittyDesk.Tests -c Release
 
 动作还不全的原型包用另一个变量 `KITTY_PROTOTYPE`，用法相同。它只检查能否导入、播放和回到待机，不能代替上面的完整检查。
 
+要得到一份多方向的几何体示例包，把 `KITTY_VIEW_DEMO` 设为一个新文件夹，再在设置里导入它：
+
+```bat
+set KITTY_VIEW_DEMO=D:\view-demo
+dotnet test tests\KittyDesk.Tests -c Release --filter DemoPack
+```
+
 ## 测试用的启动参数
 
 | 参数 | 作用 |

@@ -73,7 +73,7 @@
     <ItemGroup>
       <_License Include="$(RepoRoot)third_party/licenses/*" />
       <_Pdb Include="$(PublishDir)**/*.pdb;$(PublishDir)*.xml" />
-      <_GiftPet Include="$(GiftPet)/pet.json;$(GiftPet)/**/*.png" Condition="'$(GiftPet)' != ''" />
+      <_GiftPet Include="$(GiftPet)/**/pet.json;$(GiftPet)/**/*.png" Condition="'$(GiftPet)' != ''" />
     </ItemGroup>
     <Delete Files="@(_Pdb);$(PublishDir)tesseract.exe" />
     <Copy SourceFiles="@(_License)" DestinationFolder="$(PublishDir)许可" />

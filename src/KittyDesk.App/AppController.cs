@@ -26,7 +26,7 @@ internal sealed class AppController : IDisposable
     public Glossary Glossary => _glossary;
     public DateTime Now => DateTime.Now + _offset;
     public bool Simulating => _simulating;
-    public PetManifest Pet => _pet.Manifest;
+    public PetPack Pet => _pet.Pack;
 
     public AppController(string root, string instance, TimeSpan offset, bool quiet)
     {
@@ -36,9 +36,12 @@ internal sealed class AppController : IDisposable
         _reminders = new(_store.ReminderFile); _notes = new(_store.NoteFile); _letters = new(_store.LetterFile);
         Ui.ApplyTheme();
 
-        _pet = new(LoadPet(Profile.Pet.SkinId)); _bubble = new(_pet); _bubble.Shown += w => Track(w);
+        _pet = new(LoadPet(Profile.Pet.SkinId), Profile.Pet.View); _bubble = new(_pet); _bubble.Shown += w => Track(w);
         _pet.Gestured += OnGesture; _pet.Moved += _bubble.Follow; _pet.DragStarted += () => _play?.Stop(false); _pet.DragEnded += OnDragEnded;
         _pet.MenuRequested += OpenMenu; _pet.ResizeRequested += d => { Profile.Pet.HeightDip = Math.Clamp(Profile.Pet.HeightDip + d, PetSettings.MinHeight, PetSettings.MaxHeight); ResizePet(); SaveProfile(); };
+
+        _pet.ViewChanged += (v, turned) => Log.Info($"pet-view {v} {(turned ? "转身动画" : "直接切换")}");
+        _pet.ViewMissing += v => { RememberView(); Say($"{PetPack.NameOf(v)}的素材打不开，先不转了。"); };
 
         _host = new(instance); _host.Command += Execute; _host.TrayMenu += OpenMenu; _host.TrayClick += () => Execute(AppCommand.Show);
         _host.DisplayChanged += OnDisplayChanged; _host.WorkAreaChanged += Reseat; _pet.ScaleChanged += Reseat; _host.SettingChanged += () => { Ui.ApplyTheme(); ApplyMood(); };
@@ -138,7 +141,7 @@ internal sealed class AppController : IDisposable
         var z = PetSize();
         for (var i = 0; i < 2; i++)
         {
-            var r = ScreenMath.Restore(Profile.Pet.Placement, z.W, z.H, Native.Monitors(), _pet.Manifest.Foot); Native.Move(_pet, r.X, r.Y);
+            var r = ScreenMath.Restore(Profile.Pet.Placement, z.W, z.H, Native.Monitors(), _pet.Foot); Native.Move(_pet, r.X, r.Y);
             if (!_pet.IsVisible) return; _pet.UpdateLayout(); z = Native.Rect(_pet);
         }
     }
@@ -146,20 +149,21 @@ internal sealed class AppController : IDisposable
     private void Reseat() => _pet.Dispatcher.BeginInvoke(() => { if (_play is null && !_pet.Dragging) { PlacePet(); _bubble.Follow(); } }, DispatcherPriority.Background);
 
     /// <summary>改大小或换素材，脚底锚点不动。</summary>
-    private void ResizePet(PetManifest? next = null)
+    private void ResizePet(PetPack? next = null)
     {
-        _play?.Stop(); var old = Native.Rect(_pet); var foot = _pet.Manifest.Foot;
-        if (next is not null) _pet.SetManifest(next); _pet.Resize(Profile.Pet.HeightDip); if (!_pet.IsVisible) return;
+        _play?.Stop(); var old = Native.Rect(_pet); var foot = _pet.Foot;
+        if (next is not null) { _pet.SetPack(next, Profile.Pet.View); Profile.Pet.View = _pet.View == "" ? null : _pet.View; } _pet.Resize(Profile.Pet.HeightDip); if (!_pet.IsVisible) return;
         _pet.UpdateLayout(); var r = Native.Rect(_pet); var m = ScreenMath.MonitorOf(old, Native.Monitors()); if (m is null) return;
-        r = ScreenMath.KeepFoot(old, foot, r.W, r.H, _pet.Manifest.Foot, m); Native.Move(_pet, r.X, r.Y); RememberPlace(); _bubble.Follow();
+        r = ScreenMath.KeepFoot(old, foot, r.W, r.H, _pet.Foot, m); Native.Move(_pet, r.X, r.Y); RememberPlace(); _bubble.Follow();
     }
     private void OnDragEnded()
     {
         var ms = Native.Monitors(); var r = Native.Rect(_pet);
-        if (ScreenMath.MonitorOf(r, ms) is { } m) { r = ScreenMath.Settle(r, m, _pet.Manifest.Foot); Native.Move(_pet, r.X, r.Y); }
+        if (ScreenMath.MonitorOf(r, ms) is { } m) { r = ScreenMath.Settle(r, m, _pet.Foot); Native.Move(_pet, r.X, r.Y); }
         RememberPlace(); SaveProfile(); _bubble.Follow();
     }
-    private void RememberPlace() => Profile.Pet.Placement = ScreenMath.Remember(Native.Rect(_pet), Native.Monitors(), _pet.Manifest.Foot);
+    private void RememberPlace() => Profile.Pet.Placement = ScreenMath.Remember(Native.Rect(_pet), Native.Monitors(), _pet.Foot);
+    private void RememberView() { Profile.Pet.View = _pet.View == "" ? null : _pet.View; SaveProfile(); }
 
     private void OnGesture(Gesture g)
     {
@@ -181,7 +185,7 @@ internal sealed class AppController : IDisposable
     {
         if (_play is not null) { _play.Stop(); return; }
         if (!_surface.PetVisible || Reduced || !_pet.CanPlayBall) return;
-        _bubble.Close(); _pet.EndBelly(); _play = new(_pet); _play.Ended += () => _play = null; _play.Start();
+        _bubble.Close(); _pet.EndBelly(); _pet.FaceBall(() => { if (_play is not null) return; _play = new(_pet); _play.Ended += () => _play = null; _play.Start(); });
     }
 
     private void ShowNear(Window w)
@@ -201,6 +205,12 @@ internal sealed class AppController : IDisposable
         var m = new ContextMenu();
         void Add(string s, Action a, string key = "", bool check = false, bool on = true) { var i = new MenuItem { Header = s, InputGestureText = key, IsChecked = check, IsEnabled = on }; i.Click += (_, _) => m.Dispatcher.BeginInvoke(a, DispatcherPriority.Background); m.Items.Add(i); }
         void Sep() => m.Items.Add(new Separator());
+        void Views()
+        {
+            var v = new MenuItem { Header = "朝向" };
+            foreach (var d in PetPack.Directions) { var has = _pet.Pack.Views.ContainsKey(d); var i = new MenuItem { Header = PetPack.NameOf(d) + (has ? "" : "（还缺素材）"), IsEnabled = has, IsChecked = d == _pet.View, MinWidth = 96 }; i.Click += (_, _) => m.Dispatcher.BeginInvoke(() => { if (_pet.SelectView(d)) RememberView(); }, DispatcherPriority.Background); v.Items.Add(i); }
+            m.Items.Add(v);
+        }
         var k = Profile.Shortcuts;
         Add("截图", () => Execute(AppCommand.Capture), k.Capture); Add("翻译", OpenEmptyCard, k.Translate); Sep();
         if (!_surface.Meeting)
@@ -208,7 +218,8 @@ internal sealed class AppController : IDisposable
             Add("留一张便签", WriteNote); if (_notes.All.Count > 0) Add("看看便签", ReadNotes);
             if (Profile.UsableLetters.Count > 0) Add("拆小纸条", OpenLetter);
             if (_surface.PetVisible) Add(_play is not null ? "收球" : _pet.CanPlayBall ? "玩球" : "玩球（还缺扑球动作）", TogglePlay, on: !Reduced && _pet.CanPlayBall || _play is not null);
-            var sleeps = _pet.Manifest.Resolve("sleep") == "sleep"; Add(sleeps ? "专注（小猫去睡）" : "专注（还缺睡觉动作）", () => { _focus = !_focus; ApplyMood(); }, check: _focus, on: sleeps || _focus); Sep();
+            if (_surface.PetVisible && _pet.Pack.Multi) Views();
+            var sleeps = _pet.Pack.Views[_pet.View].Has("sleep"); Add(sleeps ? "专注（小猫去睡）" : "专注（还缺睡觉动作）", () => { _focus = !_focus; ApplyMood(); }, check: _focus, on: sleeps || _focus); Sep();
         }
         Add("组会模式", () => SetMeeting(!_surface.Meeting), k.Meeting, _surface.Meeting);
         if (!_surface.Meeting) { Add(_surface.UserHidden ? "叫小猫回来" : "隐藏小猫", ToggleHidden); Add("提醒", () => OpenSettings(1)); }
@@ -344,12 +355,12 @@ internal sealed class AppController : IDisposable
     public List<(AppCommand Cmd, string Key)> Apply(Profile p)
     {
         _reminders.OnRemindersEdited(Now, Profile, p);
-        p.Pet.Placement = Profile.Pet.Placement; p.Pet.Hidden = Profile.Pet.Hidden;
+        p.Pet.Placement = Profile.Pet.Placement; p.Pet.Hidden = Profile.Pet.Hidden; p.Pet.View = Profile.Pet.View;
         var skin = p.Pet.SkinId != Profile.Pet.SkinId; var size = p.Pet.HeightDip != Profile.Pet.HeightDip || skin;
         var pet = !skin ? null : p.Pet.SkinId is { } id ? TryLoadPet(SkinDir(id)) : LoadPet(null);
         if (skin && pet is null) { p.Pet.SkinId = Profile.Pet.SkinId; Say("新素材读不出来，先继续用现在的猫。", 8); }
         Profile = p; SaveProfile(); Autostart.Set(p.Pet.StartWithWindows);
-        if (size) ResizePet(pet);
+        if (size) { ResizePet(pet); SaveProfile(); }
         ApplyMood(); _host.SetTip(Tip);
         return ApplyHotkeys();
     }
@@ -368,7 +379,7 @@ internal sealed class AppController : IDisposable
     }
 
     private static string BuiltInPet => Path.Combine(AppContext.BaseDirectory, "pets", "placeholder");
-    private PetManifest LoadPet(string? skin)
+    private PetPack LoadPet(string? skin)
     {
         foreach (var dir in new[] { skin is null ? null : SkinDir(skin), Path.Combine(AppContext.BaseDirectory, "pets", "gift"), BuiltInPet })
         {
@@ -379,12 +390,12 @@ internal sealed class AppController : IDisposable
     }
     private string SkinDir(string id) => Path.Combine(_store.PetsDir, Path.GetFileName(id));
     /// <summary>清单有错或待机首帧打不开时返回空，由调用方换用别的素材。</summary>
-    private static PetManifest? TryLoadPet(string dir)
+    private static PetPack? TryLoadPet(string dir)
     {
         if (!File.Exists(Path.Combine(dir, "pet.json"))) return null;
         try
         {
-            var m = PetManifest.Load(dir); var why = PetImport.WhyUnusable(m); foreach (var l in m.Log) Log.Info("pet-load " + l);
+            var m = PetPack.Load(dir); var why = PetImport.WhyUnusable(m); foreach (var l in m.Log) Log.Info("pet-load " + l);
             if (why is null) return m; Log.Info("pet-load 拒绝：" + why);
         }
         catch (Exception e) { Log.Info("pet-load 拒绝：" + PetImport.Explain(e)); Log.Error("pet-load", e); }
