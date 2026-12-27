@@ -208,7 +208,7 @@ internal sealed class AppController : IDisposable
             Add("留一张便签", WriteNote); if (_notes.All.Count > 0) Add("看看便签", ReadNotes);
             if (Profile.UsableLetters.Count > 0) Add("拆小纸条", OpenLetter);
             if (_surface.PetVisible) Add(_play is not null ? "收球" : _pet.CanPlayBall ? "玩球" : "玩球（还缺扑球动作）", TogglePlay, on: !Reduced && _pet.CanPlayBall || _play is not null);
-            Add("专注（小猫去睡）", () => { _focus = !_focus; ApplyMood(); }, check: _focus); Sep();
+            var sleeps = _pet.Manifest.Resolve("sleep") == "sleep"; Add(sleeps ? "专注（小猫去睡）" : "专注（还缺睡觉动作）", () => { _focus = !_focus; ApplyMood(); }, check: _focus, on: sleeps || _focus); Sep();
         }
         Add("组会模式", () => SetMeeting(!_surface.Meeting), k.Meeting, _surface.Meeting);
         if (!_surface.Meeting) { Add(_surface.UserHidden ? "叫小猫回来" : "隐藏小猫", ToggleHidden); Add("提醒", () => OpenSettings(1)); }

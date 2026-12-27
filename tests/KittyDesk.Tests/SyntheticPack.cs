@@ -53,18 +53,19 @@ public sealed class SyntheticPack : IDisposable
         return $"frames/{k}/{j:000}.png";
     }
 
+    internal static void Chunk(Stream o, string t, byte[] d) { var b = new byte[12 + d.Length]; BinaryPrimitives.WriteInt32BigEndian(b, d.Length); System.Text.Encoding.ASCII.GetBytes(t, b.AsSpan(4)); d.CopyTo(b, 8); uint c = ~0u; foreach (var x in b.AsSpan(4, 4 + d.Length)) { c ^= x; for (var i = 0; i < 8; i++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1; } BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(8 + d.Length), ~c); o.Write(b); }
     public static byte[] IndexedPng(int w, int h, int seed, bool transparency = true)
     {
         var o = new MemoryStream(); o.Write([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
-        void Chunk(string t, byte[] d) { var b = new byte[12 + d.Length]; BinaryPrimitives.WriteInt32BigEndian(b, d.Length); System.Text.Encoding.ASCII.GetBytes(t, b.AsSpan(4)); d.CopyTo(b, 8); uint c = ~0u; foreach (var x in b.AsSpan(4, 4 + d.Length)) { c ^= x; for (var i = 0; i < 8; i++) c = (c & 1) != 0 ? 0xEDB88320 ^ (c >> 1) : c >> 1; } BinaryPrimitives.WriteUInt32BigEndian(b.AsSpan(8 + d.Length), ~c); o.Write(b); }
-        var ih = new byte[13]; BinaryPrimitives.WriteInt32BigEndian(ih, w); BinaryPrimitives.WriteInt32BigEndian(ih.AsSpan(4), h); ih[8] = 8; ih[9] = 3; Chunk("IHDR", ih);
-        Chunk("PLTE", [0, 0, 0, (byte)(40 + seed % 180), (byte)(90 + seed / 180 * 64), 89, 236, 151, 102]); if (transparency) Chunk("tRNS", [0, 255, 170]);
+        var ih = new byte[13]; BinaryPrimitives.WriteInt32BigEndian(ih, w); BinaryPrimitives.WriteInt32BigEndian(ih.AsSpan(4), h); ih[8] = 8; ih[9] = 3; Chunk(o, "IHDR", ih);
+        Chunk(o, "PLTE", [0, 0, 0, (byte)(40 + seed % 180), (byte)(90 + seed / 180 * 64), 89, 236, 151, 102]); if (transparency) Chunk(o, "tRNS", [0, 255, 170]);
         var raw = new byte[(w + 1) * h]; for (var y = h / 5; y < h * 4 / 5; y++) raw.AsSpan(y * (w + 1) + w / 7, w * 5 / 7).Fill((byte)(y % 9 == 0 ? 2 : 1));
-        var z = new MemoryStream(); using (var s = new ZLibStream(z, CompressionLevel.Fastest, true)) s.Write(raw); Chunk("IDAT", z.ToArray()); Chunk("IEND", []); return o.ToArray();
+        var z = new MemoryStream(); using (var s = new ZLibStream(z, CompressionLevel.Fastest, true)) s.Write(raw); Chunk(o, "IDAT", z.ToArray()); Chunk(o, "IEND", []); return o.ToArray();
     }
     public void Dispose() => Directory.Delete(Dir, true);
 }
 
-/// <summary>在本机对真实素材包跑同样的检查：先设置环境变量 KITTY_PACK 为含 pet.json 的目录。没设置就跳过。</summary>
-public sealed class RealPackFactAttribute : FactAttribute
-{ public static string? Path => Environment.GetEnvironmentVariable("KITTY_PACK"); public RealPackFactAttribute() { if (string.IsNullOrEmpty(Path)) Skip = "没有设置 KITTY_PACK"; } }
+/// <summary>只在本机对自己的素材包跑：先把环境变量设为含 pet.json 的目录，没设置就跳过。</summary>
+public class LocalPackFactAttribute : FactAttribute { public LocalPackFactAttribute(string variable) { if (string.IsNullOrEmpty(Environment.GetEnvironmentVariable(variable))) Skip = "没有设置 " + variable; } }
+/// <summary>KITTY_PACK 是完整 17 动作包，按正式包的标准检查。</summary>
+public sealed class RealPackFactAttribute() : LocalPackFactAttribute("KITTY_PACK") { public static string? Path => Environment.GetEnvironmentVariable("KITTY_PACK"); }

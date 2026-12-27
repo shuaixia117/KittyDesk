@@ -57,6 +57,8 @@ set KITTY_PACK=D:\cat-pack
 dotnet test tests\KittyDesk.Tests -c Release
 ```
 
+动作还不全的原型包用另一个变量 `KITTY_PROTOTYPE`，用法相同。它只检查能否导入、播放和回到待机，不能代替上面的完整检查。
+
 ## 测试用的启动参数
 
 | 参数 | 作用 |
