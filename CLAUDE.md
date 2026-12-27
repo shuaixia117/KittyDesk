@@ -9,6 +9,10 @@
 3. 源码放在 `src/`，测试放在 `tests/`。将提醒、便签、配置和术语匹配等逻辑与 WPF 界面分开，使核心测试可在无桌面环境中运行。优先使用小型、易验证的实现。
 4. M2 使用 [术语表](config/glossary.csv)。M3 根据 [素材规范](docs/pet-assets.md) 实现动作和替换流程。未配置模型时，截图、提醒、便签及术语查询仍可独立运行。未实现的入口保持隐藏。
 
+## UI 设计
+
+avoid unnecessary secondary labels and description. Let the layout do the explaining
+
 ## 数据边界
 
 - 将 [配置模板](config/profile.example.json) 和术语表作为发布资源。首次运行在当前用户的应用数据目录初始化设置，升级时保留用户改动。不得把私人配置写回模板。
