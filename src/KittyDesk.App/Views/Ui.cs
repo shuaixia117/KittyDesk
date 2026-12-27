@@ -25,7 +25,7 @@ internal static class Ui
         }
         Set("Card", "#FFFBF5", "#2B2724"); Set("Text", "#2F2924", "#F2EAE1"); Set("TextDim", "#75695E", "#B8ABA0");
         Set("Accent", "#A9572F", "#E5A67E"); Set("OnAccent", "#FFFFFF", "#2B1D14"); Set("Soft", "#F4E9DC", "#3B3530");
-        Set("Line", "#E3D5C5", "#4B433C"); Set("Field", "#FFFFFF", "#221F1C"); Set("Warn", "#8A5A00", "#F0C36A");
+        Set("Line", "#E3D5C5", "#4B433C"); Set("Field", "#FFFFFF", "#221F1C"); Set("Warn", "#8A5A00", "#F0C36A"); Set("Bad", "#B3261E", "#F2B8B5");
     }
 
     public static Style Style(string k) => (Style)Application.Current.Resources[k];

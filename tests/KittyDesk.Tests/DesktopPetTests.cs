@@ -33,6 +33,17 @@ public class DesktopPetTests : TempDir
         Assert.True(Main.Work.Overlap(ScreenMath.PlaceAbove(new(1800, 0, 100, 100), 300, 120, Main.Work, 8)) == 36000);
         Assert.Equal("A", ScreenMath.MonitorOf(new(5000, 5000, 10, 10), [Main, LeftHi])!.Id);
     }
+
+    [Fact]
+    public void Settings_window_steps_aside_so_the_pet_does_not_cover_its_buttons()
+    {
+        PxRect area = new(0, 0, 1366, 720), win = new(145, 0, 1076, 720), pet = new(1090, 580, 260, 140);
+        var r = ScreenMath.Aside(win, pet, area); Assert.Equal(new PxRect(14, 0, 1076, 720), r); Assert.Equal(0, r.Overlap(pet));   // 往左让，刚好不碰
+        Assert.Equal(win, ScreenMath.Aside(win, default, area)); Assert.Equal(win, ScreenMath.Aside(win, new(0, 600, 100, 100), area)); // 猫藏着或不挡，不动
+        Assert.Equal(270, ScreenMath.Aside(win, new(10, 580, 260, 140), area).X);                                                     // 猫在左边，往右让
+        var big = ScreenMath.Aside(win, new(700, 300, 650, 420), area); Assert.Equal(0, big.X); Assert.True(area.Overlap(big) == (long)big.W * big.H); // 躲不开时挡得最少，也不出屏幕
+        Assert.Equal(new PxRect(0, 0, 1500, 800), ScreenMath.Aside(new(-67, -40, 1500, 800), pet, area));                              // 比屏幕还大，保住左上角
+    }
     [Theory, InlineData("Ctrl+Alt+S", true), InlineData("ctrl + shift + f5", true), InlineData("S", false), InlineData("Shift+S", false), InlineData("Ctrl+Alt", false), InlineData("Ctrl+A+B", false), InlineData("", false)]
     public void 快捷键解析(string s, bool ok) => Assert.Equal(ok, Hotkey.TryParse(s, out _));
     [Fact] public void 快捷键键值() { Hotkey.TryParse("Alt+Ctrl+F12", out var h); Assert.Equal((3u, 0x7Bu, "Ctrl+Alt+F12"), (h.Modifiers, h.VirtualKey, h.ToString())); }

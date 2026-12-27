@@ -272,7 +272,7 @@ blender -b cat.blend --python render_pack.py -- D:\cat-pack --check
 | 渲染检查 | 上面的 `--check` | “问题 0 处” |
 | 素材检查 | `node tools/pet-preview/check.mjs D:\cat-pack` | 输出 `17 个动作 · 410 帧次 · 311 张 PNG`，没有提醒 |
 | 导入测试 | 设置 `KITTY_PACK` 后运行 `dotnet test`，见[构建与发布](building.md) | 没有失败，“真实素材包导入并重新加载”显示通过而不是跳过 |
-| 桌面导入 | 设置 > 动作与素材 > 导入素材文件夹 | 显示“检查通过。”，下面没有提醒 |
+| 桌面导入 | 设置 > 动作与素材 > 导入素材文件夹 | 显示“保存后换成”和素材名，下面没有任何提醒 |
 
 改过帧数或共用关系时，410 和 311 会变，以自己的清单为准。
 

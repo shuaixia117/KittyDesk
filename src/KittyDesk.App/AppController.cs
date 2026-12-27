@@ -27,6 +27,8 @@ internal sealed class AppController : IDisposable
     public DateTime Now => DateTime.Now + _offset;
     public bool Simulating => _simulating;
     public PetPack Pet => _pet.Pack;
+    /// <summary>猫在屏幕上的位置，藏起来时为空。</summary>
+    public PxRect? PetRect => _surface.PetVisible ? Native.Rect(_pet) : null;
 
     public AppController(string root, string instance, TimeSpan offset, bool quiet)
     {
@@ -379,7 +381,7 @@ internal sealed class AppController : IDisposable
     }
 
     private static string BuiltInPet => Path.Combine(AppContext.BaseDirectory, "pets", "placeholder");
-    private PetPack LoadPet(string? skin)
+    public PetPack LoadPet(string? skin)
     {
         foreach (var dir in new[] { skin is null ? null : SkinDir(skin), Path.Combine(AppContext.BaseDirectory, "pets", "gift"), BuiltInPet })
         {

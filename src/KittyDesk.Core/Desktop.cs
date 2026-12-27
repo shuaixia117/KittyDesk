@@ -111,6 +111,14 @@ public static class ScreenMath
         return Clamp(new(x, y, w, h), area);
     }
 
+    /// <summary>窗口不出工作区，并让开猫：取遮挡最少、挪动最小的位置。</summary>
+    public static PxRect Aside(PxRect w, PxRect pet, PxRect area)
+    {
+        w = Clamp(w, area);
+        return new[] { w, w with { X = pet.X - w.W }, w with { X = pet.Right }, w with { Y = pet.Y - w.H }, w with { Y = pet.Bottom } }
+            .Select(r => Clamp(r, area)).MinBy(r => (r.Overlap(pet), Math.Abs(r.X - w.X) + Math.Abs(r.Y - w.Y)));
+    }
+
     /// <summary>气泡在猫头顶居中，顶不下就放到身侧。</summary>
     public static PxRect PlaceAbove(PxRect pet, int w, int h, PxRect area, int gap)
     {
