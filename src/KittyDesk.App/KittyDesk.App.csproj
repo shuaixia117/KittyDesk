@@ -1,0 +1,86 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <!-- 自带运行时放在 runtime 子目录，只从那里加载，不依赖也不影响电脑上装的 .NET。 -->
+    <SelfContained>false</SelfContained>
+    <AppHostDotNetSearch>AppRelative</AppHostDotNetSearch>
+    <AppHostRelativeDotNet>runtime</AppHostRelativeDotNet>
+    <RollForward>LatestPatch</RollForward>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>KittyDesk</AssemblyName>
+    <RootNamespace>KittyDesk.App</RootNamespace>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>../../assets/kitty.ico</ApplicationIcon>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
+    <!-- 轻量化：单个后台 GC 堆、关闭并发 GC 线程 -->
+    <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
+    <TieredPGO>false</TieredPGO>
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <NoWarn>$(NoWarn);NU1505</NoWarn>
+    <DebugType>none</DebugType>
+    <Product>小猫来接班</Product>
+    <AssemblyTitle>KittyDesk</AssemblyTitle>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../KittyDesk.Core/KittyDesk.Core.csproj" />
+    <PackageReference Include="TesseractOCR" Version="5.5.11" />
+    <PackageReference Include="Interop.UIAutomationClient" Version="10.19041.0" />
+    <Resource Include="../../assets/kitty.ico" Link="kitty.ico" />
+    <Content Include="../../assets/pets/placeholder/**" LinkBase="pets/placeholder" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../third_party/tessdata/eng.traineddata" Link="tessdata/eng.traineddata" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../config/profile.example.json;../../config/glossary.csv" LinkBase="config" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../third_party/vcruntime/*.dll" LinkBase="" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <!-- 用 NuGet 上的官方运行时包组成私有 dotnet 目录 -->
+  <ItemGroup>
+    <PackageDownload Include="Microsoft.NETCore.App.Runtime.win-x64" Version="[$(BundledNETCoreAppPackageVersion)]" />
+    <PackageDownload Include="Microsoft.WindowsDesktop.App.Runtime.win-x64" Version="[$(BundledNETCoreAppPackageVersion)]" />
+  </ItemGroup>
+  <Target Name="CopyRuntime" AfterTargets="Publish" BeforeTargets="PackDist">
+    <PropertyGroup>
+      <_V>$(BundledNETCoreAppPackageVersion)</_V>
+      <_Core>$(NuGetPackageRoot)microsoft.netcore.app.runtime.win-x64/$(_V)/runtimes/win-x64/</_Core>
+      <_Desk>$(NuGetPackageRoot)microsoft.windowsdesktop.app.runtime.win-x64/$(_V)/runtimes/win-x64/</_Desk>
+    </PropertyGroup>
+    <ItemGroup>
+      <_CoreFiles Include="$(_Core)lib/*/*;$(_Core)native/*" Exclude="$(_Core)native/hostfxr.dll" />
+      <_DeskFiles Include="$(_Desk)lib/*/*;$(_Desk)native/*" />
+      <_DeskZh Include="$(_Desk)lib/*/zh-Hans/*" />
+    </ItemGroup>
+    <Error Condition="'@(_CoreFiles)' == '' Or '@(_DeskFiles)' == ''" Text="Runtime packages were not found under $(NuGetPackageRoot)." />
+    <Copy SourceFiles="$(_Core)native/hostfxr.dll" DestinationFolder="$(PublishDir)runtime/host/fxr/$(_V)" />
+    <Copy SourceFiles="@(_CoreFiles)" DestinationFolder="$(PublishDir)runtime/shared/Microsoft.NETCore.App/$(_V)" />
+    <Copy SourceFiles="@(_DeskFiles)" DestinationFolder="$(PublishDir)runtime/shared/Microsoft.WindowsDesktop.App/$(_V)" />
+    <Copy SourceFiles="@(_DeskZh)" DestinationFolder="$(PublishDir)runtime/shared/Microsoft.WindowsDesktop.App/$(_V)/zh-Hans" />
+  </Target>
+
+  <!-- 组装可直接解压使用的目录和压缩包。Windows 与 Linux 走同一套步骤。
+       dotnet publish -c Release                         普通包
+       ... -p:GiftProfile=路径/profile.json              换成送礼用的配置（猫名、署名、信）
+       ... -p:GiftPet=路径/素材目录                      随包带上已处理好的真猫素材（目录里要有 pet.json） -->
+  <PropertyGroup>
+    <RepoRoot>$([System.IO.Path]::GetFullPath('$(MSBuildProjectDirectory)/../../'))</RepoRoot>
+    <PublishDir>$(RepoRoot)dist/KittyDesk/</PublishDir>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <Target Name="CleanDist" BeforeTargets="PrepareForPublish"><RemoveDir Directories="$(PublishDir)" /></Target>
+  <Target Name="PackDist" AfterTargets="Publish">
+    <ItemGroup>
+      <_License Include="$(RepoRoot)third_party/licenses/*" />
+      <_Pdb Include="$(PublishDir)**/*.pdb;$(PublishDir)*.xml" />
+      <_GiftPet Include="$(GiftPet)/**/pet.json;$(GiftPet)/**/*.png" Condition="'$(GiftPet)' != ''" />
+    </ItemGroup>
+    <Delete Files="@(_Pdb);$(PublishDir)tesseract.exe" />
+    <Copy SourceFiles="@(_License)" DestinationFolder="$(PublishDir)许可" />
+    <Copy SourceFiles="$(RepoRoot)docs/user-guide.txt" DestinationFiles="$(PublishDir)使用说明.txt" />
+    <Copy SourceFiles="$(GiftProfile)" DestinationFiles="$(PublishDir)config/profile.json" Condition="'$(GiftProfile)' != ''" />
+    <Copy SourceFiles="@(_GiftPet)" DestinationFiles="@(_GiftPet->'$(PublishDir)pets/gift/%(RecursiveDir)%(Filename)%(Extension)')" />
+    <Error Condition="!Exists('$(PublishDir)KittyDesk.exe') Or !Exists('$(PublishDir)runtime/host/fxr') Or !Exists('$(PublishDir)tessdata/eng.traineddata') Or !Exists('$(PublishDir)tesseract55.dll') Or !Exists('$(PublishDir)vcruntime140_1.dll') Or !Exists('$(PublishDir)pets/placeholder/pet.json') Or !Exists('$(PublishDir)config/glossary.csv')" Text="The release folder is incomplete." />
+    <ZipDirectory SourceDirectory="$(PublishDir)" DestinationFile="$(RepoRoot)dist/KittyDesk-win-x64.zip" Overwrite="true" />
+  </Target>
+</Project>

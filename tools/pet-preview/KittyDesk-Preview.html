@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data: blob: file:; base-uri 'none'; form-action 'none'">
+<title>KittyDesk · 动作预览</title>
+<style>
+:root{font:15px/1.55 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#263c37;background:#f7f7f3;--ink:#213e35;--line:#dfe5df;--green:#2e644f;--mute:#66756e}
+*{box-sizing:border-box}body{margin:0}button,select,.pick{font:inherit;cursor:pointer;color:inherit;background:white;border:1px solid var(--line);border-radius:13px;padding:.68em .9em;transition:background .16s ease}button:hover,.pick:hover{background:#f1f5f1}button:disabled,select:disabled{opacity:.42;cursor:default}button:focus-visible,select:focus-visible,.pick:focus-within{outline:3px solid #e8a565;outline-offset:2px}button,select,.pick,nav,.line,.brand,.themes,.switch{display:inline-flex;align-items:center;justify-content:center;gap:9px}
+svg{width:19px;height:19px;display:block;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+main{max-width:1290px;margin:auto;padding:clamp(18px,3.6vw,52px)}
+nav{width:100%;justify-content:space-between;margin:0 0 28px;gap:8px}.brand{font-weight:700;letter-spacing:-.6px;font-size:24px;gap:11px}.brand svg{height:32px;width:32px;transform:rotate(-12deg)}.brand span{margin-left:10px;border-left:1px solid #d2d8d2;padding-left:18px;font-weight:500;font-size:15px;letter-spacing:1px;color:var(--mute)}
+.pick{font-size:14px;position:relative;background:var(--ink);color:white;border:0;padding:11px 17px}.pick:hover{background:#34634f}.pick input{position:absolute;opacity:0;width:1px;height:1px}
+#intro{display:grid;min-height:56vh;place-items:center;border-radius:26px;background:linear-gradient(155deg,#e6eee7,#f5eee2);padding:3em;text-align:center}#intro svg{margin:0 auto 16px;width:48px;height:48px;color:var(--green)}#intro h1{font-weight:600;margin:0;font-size:29px}#intro p{color:#53665e;max-width:31em;margin:14px auto 25px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 316px;gap:22px}.box{background:white;border-radius:23px;overflow:hidden;box-shadow:0 5px 18px #29382506,0 0 0 1px #183f3212}
+.stage{display:flex;flex-direction:column;min-width:0}
+#scene{position:relative;min-height:360px;aspect-ratio:1.58;flex:1 1 auto;display:grid;place-items:center;overflow:hidden;background:radial-gradient(ellipse at 52% 87%,#f1e7d8 0,transparent 53%),linear-gradient(157deg,#becfc7,#e5e5d8 65%,#d4cbbd);color:#2d473e}
+#scene[data-bg=night]{background:radial-gradient(ellipse at 55% 82%,#45515e,#202936);color:#f9fbff}
+#scene[data-bg=paper]{background:#fff}
+#scene[data-bg=grid]{background:repeating-conic-gradient(#eeefec 0 25%,#fff 0 50%) 0/22px 22px}
+.status,.themes{position:absolute;top:22px;z-index:2;display:flex;align-items:center}.status{left:24px;gap:9px;font-size:14px;font-weight:600}.status:before{content:"";width:8px;height:8px;background:#519173;box-shadow:0 0 0 4px #76af8f30;border-radius:99px}
+.themes{right:20px;border-radius:40px;padding:7px 10px;gap:11px;background:#ffffffb8}.themes button{width:20px;height:20px;border-radius:25px;padding:0;border:1px solid #0001}.themes .active{outline:1.7px solid #34604d;outline-offset:2px}
+#pet{display:block;position:absolute;overflow:visible;top:51%;left:50%;transform:translate(-50%,-50%);touch-action:manipulation;user-select:none}
+#canvas{display:block;max-width:100%;width:100%;height:auto;cursor:pointer;position:relative;z-index:1}
+#shadow{position:absolute;pointer-events:none;transform:translate(-50%,-50%);height:10%;width:76%;background:radial-gradient(ellipse,#3c31204d,transparent 69%);filter:blur(4px)}
+[data-bg=paper] #shadow,[data-bg=grid] #shadow{display:none}
+#toy{pointer-events:none;position:absolute;border-radius:50%;background:repeating-linear-gradient(31deg,#ffffff20 1px,transparent 4px),radial-gradient(circle at 29% 24%,#ffbaa0,#e67d60 46%,#a44231);box-shadow:inset -1px -1px 3px #57220f35,0 4px 5px #28140425;z-index:2}
+#hint{font-size:13px;position:absolute;bottom:18px;left:12px;right:12px;text-align:center;opacity:.85}
+#controls{display:flex;gap:12px;align-items:center;padding:18px 22px}#controls button{border:0;padding:6px}#controls #play{background:var(--ink);color:white;padding:11px;border-radius:50%}#controls select{border:0;background:#f6f7f4;border-radius:9px;font-size:13px;padding:7px 4px}#scrub{min-width:48px;flex:1;width:100%;accent-color:var(--green);height:4px;cursor:pointer}#count{font-size:13px;white-space:nowrap;font-variant-numeric:tabular-nums;min-width:46px}
+aside{padding:23px;display:flex;flex-direction:column;gap:16px}#title{font:bold 27px/1.4 "Noto Serif CJK SC","Songti SC","SimSun",serif;color:var(--ink);margin:0;overflow-wrap:anywhere}#meta{font-size:13px;margin-top:4px;color:var(--mute)}
+#actions{display:grid;grid-template-columns:1fr 1fr;gap:9px}#actions button{gap:8px;padding:12px 3px;font-size:14px}#actions button svg{color:#647c6f}#actions .active,#return.active{background:#e3f0e8;border-color:#bad3c5;color:var(--ink)}
+#return{font-size:14px;padding:9px;background:#f7f8f5}#list{display:block;width:100%;padding:10px;font-size:14px}
+.switch{display:flex;gap:12px;font-size:13px;justify-content:space-between}.switch label{display:flex;align-items:center;gap:3px;cursor:pointer}input[type=checkbox]{accent-color:var(--green);width:16px;height:16px}#separator{border-top:1px solid var(--line);padding-top:15px;display:grid;gap:10px;margin-top:auto}
+footer{display:flex;margin:19px 3px;gap:10px;justify-content:space-between;color:var(--mute);font-size:13px;align-items:flex-start}details{flex:1;min-width:0}summary{cursor:pointer;color:var(--green);font-weight:550}#report,#error{white-space:pre-wrap;overflow-wrap:anywhere}#error{color:#9d4026;background:#fff0e6;border:1px solid #efd2c0;padding:12px 16px;border-radius:15px;margin-bottom:15px}#busy{padding-bottom:12px;color:var(--green)}[hidden]{display:none!important}
+@media(max-width:910px){.layout{grid-template-columns:1fr}#scene{aspect-ratio:1.78;min-height:320px}aside{display:grid;grid-template-columns:1fr 1fr;align-items:center;padding:18px}#actions{grid-column:1/-1;grid-template-columns:repeat(4,1fr)}#separator{grid-column:1/-1;grid-template-columns:1fr 1fr;align-items:center}#return{grid-area:1/2}#title{font-size:22px}}
+@media(max-width:580px){main{padding:15px}.brand{font-size:20px}.brand span{display:none}.pick{font-size:13px;padding:10px 12px}nav{margin:4px 0 18px}#actions{grid-template-columns:repeat(2,1fr)}#actions button{padding:9px}#separator{display:flex;flex-direction:column;align-items:stretch}#scene{min-height:284px}.status,.themes{top:14px}.status{left:18px}.themes{right:12px}.themes button{width:17px;height:17px}#hint{font-size:12px;bottom:13px}#controls{padding:12px;gap:6px}#controls button{padding:2px}#controls #play{padding:8px}#count{font-size:12px;min-width:37px}#intro{padding:22px 18px}#intro h1{font-size:24px}footer{flex-direction:column}.layout{gap:14px}}
+</style>
+</head>
+<body>
+<main>
+<nav><div class="brand"><svg viewBox="0 0 36 36" fill="currentColor" style="fill:currentColor;stroke:none"><ellipse cx="6" cy="14" rx="3.8" ry="5" transform="rotate(-25 6 14)"/><ellipse cx="14" cy="8" rx="3.8" ry="5.6"/><ellipse cx="23" cy="9" rx="3.8" ry="5.5"/><ellipse cx="30" cy="16" rx="3.8" ry="5" transform="rotate(28 30 16)"/><path d="M7 26C8 21 14 15 18 15S30 23 29 28C28 33 23 32 18 31S6 34 7 26"/></svg>KittyDesk <span>动作预览</span></div>
+<label class="pick"><svg viewBox="0 0 24 24"><path d="M3 19V5h7l3 3h8v11Z"/><path d="M9 14h6m-3-3v6"/></svg>选择素材文件夹<input aria-label="选择素材文件夹" type="file" webkitdirectory multiple id="folder"></label></nav>
+<section id="error" hidden role="alert"></section><div role="status" id="busy" hidden></div>
+<section id="intro"><div><svg viewBox="0 0 48 48"><path d="M7 21V6l12 7q5-2 10 0L41 6v15C48 45 0 45 7 21Z"/><path d="M15 23q2 4 5 0m8 0q2 4 5 0m-12 5 3 2 3-2m-12 0-11-2m11 5L4 34m29-6 11-2m-11 5 11 3"/></svg><h1>试试你的桌宠动作</h1><p>解压素材包，选择包含 pet.json 的文件夹。预览会在本机检查动画帧，照片和视频都不用放进来。</p><button id="open">打开文件夹</button></div></section>
+<section id="app" hidden>
+<div class="layout">
+<div class="stage box">
+<div id="scene">
+<div class="status" id="status">安静陪伴</div>
+<div class="themes" aria-label="预览背景">
+<button class="active" aria-label="晨光" title="晨光" data-theme="dawn" style="background:linear-gradient(130deg,#aec2bb,#f1ddc4)"></button>
+<button aria-label="深色" title="深色" data-theme="night" style="background:#2c3843"></button>
+<button aria-label="白色" title="白色" data-theme="paper"></button>
+<button aria-label="透明网格" title="透明网格" data-theme="grid" style="background:repeating-conic-gradient(#c4ccc9 0 25%,white 0 50%) 0/8px 8px"></button>
+</div>
+<div id="pet"><div id="shadow"></div><canvas id="canvas" aria-label="桌宠动作"></canvas><div hidden id="toy"></div></div>
+<div id="hint">轻点头顶 · 双击身体翻身 · 露出肚子后轻揉</div>
+</div>
+<div id="controls">
+<button id="prev" title="上一帧" aria-label="上一帧"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-9 7 9 7Z"/></svg></button>
+<button id="play" aria-label="暂停"></button>
+<button id="next" title="下一帧" aria-label="下一帧"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7Z"/></svg></button>
+<input id="scrub" type="range" min="0" value="0" aria-label="选择帧">
+<span id="count"></span>
+<select id="speed" aria-label="播放速度"><option value=".25">0.25×</option><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option></select>
+</div>
+</div>
+<aside class="box">
+<div><h1 id="title"></h1><div id="meta"></div></div>
+<div id="actions"></div>
+<button id="return">回到待机</button>
+<div id="separator"><select aria-label="单独查看动作" id="list"></select>
+<div class="switch"><label><input type="checkbox" id="zones">显示点击区</label><label><input id="small" type="checkbox">桌面大小</label></div></div>
+</aside></div>
+<footer><details><summary id="summary">素材检查</summary><p id="report"></p></details><div>本机预览 · 不上传素材</div></footer>
+</section>
+</main>
+<script id="core">
+'use strict';
+const labels = Object.freeze({
+  idle:'安静陪伴', petHead:'摸摸头', blink:'慢眨眼', ear:'动耳朵', tail:'摆尾巴', lookUp:'抬头看',
+  paw:'抬爪', stretch:'伸懒腰', sleep:'打盹', lieDown:'翻身', belly:'露肚子',
+  bellyRub:'揉肚子', rollBack:'翻回来', watch:'盯球', crouch:'伏低', pounce:'拍球', carry:'叼信'
+});
+function requireValue(ok, message) {
+  if (!ok) throw new Error(message);
+}
+function packPath(path) {
+  requireValue(typeof path === 'string' && path.length > 0, '清单中有空路径');
+  const name = path.replaceAll('\\', '/');
+  requireValue(!/[\x00-\x1f:*?"<>|]/.test(name) && !name.split('/').some(s => !s || s === '.' || s === '..' || /[ .]$/.test(s)),
+    '路径必须在所选文件夹内 · ' + name);
+  requireValue(/\.png$/i.test(name), '需要 PNG 帧 · ' + name);
+  return name;
+}
+function parsePack(source) {
+  const m = JSON.parse(source.replace(/^\uFEFF/, ''));
+  const int = (n, a, b) => Number.isInteger(n) && n >= a && n <= b;
+  const {canvasWidth:w, canvasHeight:h} = m || {};
+  const warnings = new Set(), files = new Set(), actions = Object.create(null);
+  const warn = s => warnings.add(s);
+  requireValue(int(w,32,4096) && int(h,32,4096), '画布宽高需要在 32 至 4096 之间');
+  requireValue(m.actions?.idle, '清单缺少 idle 动作');
+  if (m.name != null) requireValue(typeof m.name === 'string', 'name 应为文字');
+  if (m.bodyHeight != null) requireValue(Number.isInteger(m.bodyHeight),'bodyHeight 需要整数');
+  if (!int(m.bodyHeight,1,h)) { warn('未指定有效 bodyHeight，按画布高度预览'); m.bodyHeight = h; }
+  m.facing ??= 'left';
+  requireValue(['left','right'].includes(m.facing),'facing 必须是 left 或 right');
+  function point(p, label) {
+    requireValue(p && Number.isFinite(p.x) && Number.isFinite(p.y),label + ' 坐标无效');
+    if (p.x<0 || p.x>w || p.y<0 || p.y>h) warn(label + ' 超出画布');
+  }
+  if (m.anchor != null) point(m.anchor,'anchor');
+  else { m.anchor = {x:w/2,y:h}; warn('未设置脚底锚点'); }
+  let total=0;
+  for (const [id, act] of Object.entries(m.actions)) {
+    if (!Object.hasOwn(labels, id)) { warn('未识别的动作 · '+id); continue; }
+    requireValue(act && typeof act === 'object',id+' 动作为空');
+    let frames = act.frames ?? [];
+    if (!frames.length && act.pattern) {
+      requireValue(int(act.count,1,600) && typeof act.pattern==='string',id+' 的帧数或路径模板无效');
+      frames = Array.from({length:act.count}, (_,i) => ({
+        file:act.pattern.replaceAll('{n}',String(i).padStart(3,'0')), ms:act.frameMs ?? 100
+      }));
+    }
+    requireValue(Array.isArray(frames) && frames.length>0, id+' 缺少动画帧');
+    let length=0;
+    const sequence = frames.map((f,index) => {
+      const file = packPath(f?.file), ms=f.ms ?? 100;
+      requireValue(Number.isInteger(ms),id+' 第 '+(index+1)+' 帧时长应为整数');
+      const duration=Math.min(60000,Math.max(16,ms));
+      if(ms!==duration) warn(id+' 的时长已按播放器范围调整');
+      files.add(file);
+      const frame = {file,ms:duration,start:length}; length+=duration;
+      return frame;
+    });
+    total+=sequence.length;
+    if(act.loop!=null)requireValue(typeof act.loop==='boolean',id+' 的 loop 格式错误');
+    if(act.next!=null)requireValue(typeof act.next==='string',id+' 的 next 格式错误');
+    if(act.restMs!=null)requireValue(Array.isArray(act.restMs)&&act.restMs.length===2&&act.restMs.every(Number.isInteger),id+' 的 restMs 应为两个整数');
+    if(id==='pounce'){
+      requireValue(int(act.contactFrame??0,0,frames.length-1),'拍球的 contactFrame 超出范围，编号从 0 开始');
+      if(act.contactFrame==null)warn('拍球未设置 contactFrame，将在第一帧触球');
+    }
+    for(const [key,p] of Object.entries(act.zones??{})) {
+      if(!p) continue;
+      const label=id+' · '+key;
+      point(p,label);
+      if(key!=='mouth'){
+        requireValue(Number.isFinite(p.w)&&Number.isFinite(p.h)&&p.w>0&&p.h>0,label+' 点击区宽高无效');
+        if(p.x+p.w>w||p.y+p.h>h)warn(label+' 的点击区超出画布');
+      }
+    }
+    actions[id]={...act,frames:sequence,length};
+  }
+  for(const [id,act] of Object.entries(actions))if(act.next&&!actions[act.next])warn(id+' 的结束动作不存在 · '+act.next);
+  if(!actions.idle.zones?.head)warn('待机缺少头部点击区');
+  if(actions.belly&&!actions.belly.zones?.belly)warn('露肚子姿态缺少腹部点击区');
+  if(actions.carry&&!actions.carry.zones?.mouth&&!actions.idle.zones?.mouth)warn('递信缺少嘴部锚点');
+  return {manifest:{...m,actions},files:[...files],warnings:[...warnings],total};
+}
+const crcTable = Array.from({length:256},(_,n)=>{
+  let c=n; for(let i=0;i<8;i++) c=c&1 ? (c>>>1)^0xedb88320 : c>>>1;
+  return c>>>0;
+});
+function inspectPNG(bytes,manifest){
+  const need = requireValue, view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  const word=i=>view.getUint32(i);
+  need(bytes.length>=33 && word(0)===0x89504e47 && word(4)===0x0d0a1a0a,'PNG 文件头错误');
+  let p=8, alpha=false, data=false, end=false;
+  while(p+12<=bytes.length&&!end){
+    const len=word(p), next=p+len+12;
+    need(next<=bytes.length,'PNG 数据不完整');
+    const tag=String.fromCharCode(...bytes.subarray(p+4,p+8));
+    let crc=0xffffffff;
+    for(let i=p+4;i<next-4;i++)crc=crcTable[(crc^bytes[i])&255]^(crc>>>8);
+    need(((~crc)>>>0)===word(next-4),'PNG 校验失败 · '+tag);
+    if(p===8){
+      need(tag==='IHDR'&&len===13,'缺少 IHDR');
+      const w=word(p+8), h=word(p+12);
+      need(w===manifest.canvasWidth && h===manifest.canvasHeight,'尺寸不符 · '+w+' × '+h);
+      alpha=[4,6].includes(bytes[p+17]);
+    }
+    if(tag==='tRNS') alpha=true;
+    if(tag==='IDAT') data=true;
+    if(tag==='IEND') end=true;
+    p=next;
+  }
+  need(end&&data,'PNG 没有完整图像数据');
+  return alpha;
+}
+
+</script>
+<script>
+'use strict';
+// Packaged offline copies may supply a checked local manifest and a relative folder.
+const bundled = null;
+const byId=id=>document.getElementById(id), canvas=byId('canvas'), ctx=canvas.getContext('2d',{willReadFrequently:true});
+let m, urls=new Map(), images=new Map(), id='idle', index=0, elapsed=0, paused=false, queue=[], last=-1;
+let run=0, accepted=0, repeating=false, showBall=false, idleCount=0;
+const icons={
+  petHead:'M6 12C-1 4 8 0 12 7 16 0 25 4 18 12l-6 6Z M3 19l4 2m14-2-4 2',
+  lieDown:'M19 9A8 8 0 1 0 19 16M20 4v6h-6M8 12q4 5 8 0',
+  bellyRub:'M12 3a9 9 0 0 1 0 18 8 8 0 0 1-8-8 7 7 0 0 1 7-7 6 6 0 0 1 6 6 5 5 0 0 1-5 5 4 4 0 1 1 3-6',
+  pounce:'M3 12a9 9 0 1 1 18 0 9 9 0 1 1-18 0 M5 6q10 2 13 13M5 18Q15 13 15 4M3 13q12 0 17-5',
+  stretch:'M4 9V4h5M15 20h5v-5M4 4l6 6m4 4 6 6M4 15v5h5m6-16h5v5',
+  paw:'M7 15q5-8 10 0t-5 5Q2 23 7 15ZM4 7a2 2 0 1 1 0 4 2 2 0 1 1 0-4M10 2a2 2 0 1 1 0 4 2 2 0 1 1 0-4M16 3a2 2 0 1 1 0 4 2 2 0 1 1 0-4M21 8a2 2 0 1 1 0 4 2 2 0 1 1 0-4',
+  sleep:'M20 15a9 9 0 0 1-11-11 9 9 0 1 0 11 11ZM14 3h6l-6 6h6',
+  carry:'M2 5h20v14H2ZM2 6l10 8L22 6'
+};
+const iconsForButton={petHead:'摸摸头',lieDown:'翻身',bellyRub:'揉肚子',pounce:'玩球',stretch:'伸懒腰',paw:'抬爪',sleep:'打盹',carry:'叼信'};
+const svg=d=>'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+d+'"/></svg>';
+const getAction=()=>m.actions[id];
+function issue(message){
+  byId('error').textContent=message; byId('error').hidden=!message;
+}
+function release(map){
+  for(const link of map.values())if(link.startsWith('blob:')) URL.revokeObjectURL(link);
+}
+function getImage(f){
+  if(!images.has(f)){
+    const img=new Image(), generation=accepted;
+    img.onload=()=>{if(generation===accepted&&getAction().frames[index].file===f) paint();};
+    img.onerror=()=>{if(generation===accepted)issue('无法显示 '+f+'。请完整解压后再打开预览。');};
+    img.src=urls.get(f); images.set(f,img);
+    if(images.size>72) images.delete(images.keys().next().value);
+  }
+  return images.get(f);
+}
+function zoneTable(){
+  return getAction().zones ?? (['belly','bellyRub'].includes(id)?m.actions.belly?.zones:
+    ['rollBack','sleep'].includes(id)?{}:m.actions.idle.zones) ?? {};
+}
+function hit(z,x,y){
+  return z?.w>0 && z?.h>0 && ((x-z.x)*2/z.w-1)**2+((y-z.y)*2/z.h-1)**2<=1;
+}
+function paint(){
+  const f=getAction().frames[index], image=getImage(f.file);
+  if(!image.complete||!image.naturalWidth)return;
+  ctx.clearRect(0,0,canvas.width,canvas.height); ctx.drawImage(image,0,0);
+  const zones=zoneTable(), mouth=zones.mouth;
+  if(id==='carry' && mouth){
+    ctx.save();ctx.translate(mouth.x,mouth.y-3);ctx.lineWidth=2;ctx.fillStyle='#fff7df';ctx.strokeStyle='#94734e';
+    ctx.fillRect(-34,0,68,46);ctx.strokeRect(-34,0,68,46);ctx.beginPath();ctx.moveTo(-34,0);ctx.lineTo(0,26);ctx.lineTo(34,0);ctx.stroke();
+    ctx.fillStyle='#c96754';ctx.beginPath();ctx.arc(0,24,5,0,Math.PI*2);ctx.fill();ctx.restore();
+  }
+  if(byId('zones').checked){
+    for(const [name,p] of Object.entries(zones)){
+      if(!p) continue;
+      ctx.save();ctx.fillStyle='#d3fff43a';ctx.strokeStyle='#066e60';ctx.lineWidth=Math.max(1,canvas.width/370);
+      ctx.beginPath();
+      if(name==='mouth')ctx.arc(p.x,p.y,6,0,Math.PI*2);
+      else ctx.ellipse(p.x+p.w/2,p.y+p.h/2,p.w/2,p.h/2,0,0,Math.PI*2);
+      ctx.fill();ctx.stroke();ctx.restore();
+    }
+  }
+}
+function layout(){
+  if(!m)return;
+  const scene=byId('scene'), scale=Math.min((scene.clientWidth-12)/m.canvasWidth,
+    (scene.clientHeight-76)/m.canvasHeight, byId('small').checked?140/m.bodyHeight:10);
+  byId('pet').style.width=(scale*m.canvasWidth)+'px';
+  byId('shadow').style.top=(m.anchor.y/m.canvasHeight*100-2.2)+'%';
+  byId('shadow').style.left='50%';
+}
+function toy(){
+  const ball=byId('toy'), a=getAction();
+  ball.hidden=!showBall||!['watch','crouch','pounce'].includes(id);
+  if(ball.hidden)return;
+  const r=m.bodyHeight/15, sign=m.facing==='left'?-1:1,p=m.actions.pounce?.zones?.paw;
+  const strike=p?(sign<0?p.x-r:p.x+p.w+r):(sign<0 ? .16 : .84)*m.canvasWidth;
+  let x=strike, y=m.anchor.y-r;
+  const t=elapsed/a.length;
+  if(id==='watch'){
+    const n=t*2; x+=sign*(1-t)*m.bodyHeight*.265;
+    y-=m.bodyHeight*(n<1?.46:.18)*4*(n%1)*(1-n%1);
+  }else if(id==='pounce'){
+    const at=a.frames[a.contactFrame??0].start, u=Math.max(0,(elapsed-at)/(a.length-at));
+    x+=sign*1.35*m.bodyHeight*u; y-=m.bodyHeight*1.8*u*(1-u);
+  }
+  Object.assign(ball.style,{width:2*r/m.canvasWidth*100+'%',height:2*r/m.canvasHeight*100+'%',
+    left:(x-r)/m.canvasWidth*100+'%',top:(y-r)/m.canvasHeight*100+'%',transform:'rotate('+(sign*x/r)+'rad)'});
+}
+function draw(){
+  const a=getAction();
+  byId('scrub').value=index;byId('count').textContent=(index+1)+' / '+a.frames.length;
+  for(let k=0;k<7;k++)getImage(a.frames[(index+k)%a.frames.length].file);
+  paint();toy();
+}
+function pause(value){
+  paused=value;last=-1;
+  byId('play').innerHTML=svg(value?'M6 4l13 8-13 8Z':'M8 5v14m8-14v14');
+  byId('play').setAttribute('aria-label',value?'继续':'暂停');
+}
+function start(name){
+  id=name;index=0;elapsed=0;last=-1;
+  const act=getAction();
+  byId('status').textContent=labels[id];
+  byId('hint').textContent=id==='belly'?'轻点或轻揉肚子，双击身体翻回来':
+    (m.actions.belly?'轻点头顶 · 双击身体翻身 · 露出肚子后轻揉':m.actions.petHead?'轻点头顶摸一摸':'选择动作或拖动进度条，逐帧检查');
+  byId('scrub').max=act.frames.length-1;
+  byId('list').value=id;
+  byId('return').classList.toggle('active',id==='idle');
+  for(const b of byId('actions').children){
+    b.classList.toggle('active',b.dataset.act===id||(b.dataset.act==='pounce'&&showBall));
+    if(b.dataset.act==='lieDown')b.lastChild.textContent=id==='belly'?'翻回来':'翻身';
+  }
+  draw();
+}
+function request(name,single=false){
+  if(!m || (!m.actions[name] && !['lieDown','rollBack'].includes(name)))return;
+  if(name!=='idle'&&!paused&&!single&&id===name&&!getAction().loop)return;
+  showBall=!single&&name==='pounce';
+  repeating=single;
+  queue=[];
+  if(showBall)queue=['watch','crouch','pounce','idle'];
+  else if(!single&&name==='lieDown'&&m.actions.belly) queue=id==='belly'?['rollBack','idle']:['lieDown','belly'];
+  else if(!single&&name==='bellyRub')queue=id==='belly'?['bellyRub','belly']:['lieDown','bellyRub','belly'];
+  else queue=[name];
+  queue=queue.filter(x=>m.actions[x]);
+  pause(false);start(queue.shift()||'idle');
+}
+function finish(){
+  let target=queue.shift();
+  if(!target && repeating)target=id;
+  if(!target && id==='idle'){
+    const sequence=['blink','ear','tail','blink','lookUp'];
+    target=sequence[idleCount++%sequence.length];
+    if(!m.actions[target])target='idle';
+  }
+  if(!target)target=getAction().loop?id:(getAction().next||'idle');
+  if(!m.actions[target])target='idle';
+  if(target==='idle')showBall=false;
+  start(target);
+}
+function tick(now){
+  if(!m||paused||document.hidden){last=-1;return;}
+  if(last>=0) elapsed+=Math.min(150,now-last)*Number(byId('speed').value);
+  last=now;
+  const a=getAction();
+  if(elapsed>=a.length){finish();return;}
+  const old=index;
+  while(index+1<a.frames.length&&a.frames[index+1].start<=elapsed)index++;
+  if(index!==old)draw();else if(showBall)toy();
+}
+function loop(now){tick(now); requestAnimationFrame(loop);}
+function seek(i){
+  pause(true);index=Math.max(0,Math.min(getAction().frames.length-1,i));
+  elapsed=getAction().frames[index].start;draw();
+}
+function install(report,links,caption){
+  release(urls);urls=links;images.clear();accepted++;m=report.manifest;issue('');
+  byId('intro').hidden=true;byId('app').hidden=false;
+  byId('title').textContent=m.name||'桌宠';
+  byId('meta').textContent=Object.keys(m.actions).length+' 个动作 · '+m.canvasWidth+' × '+m.canvasHeight+' px';
+  byId('summary').textContent=caption+' · '+report.files.length+' 张 PNG'+(report.warnings.length?' · '+report.warnings.length+' 项提醒':'');
+  byId('report').textContent=[report.total+' 帧次，按文件路径复用。', ...report.warnings,
+    '逐帧菜单会重复播放所选动作。互动按钮按常见顺序播放，球和信封为预览叠层。'].join('\n');
+  canvas.width=m.canvasWidth;canvas.height=m.canvasHeight;
+  byId('list').replaceChildren();byId('actions').replaceChildren();
+  for(const k of Object.keys(m.actions)){
+    const option=new Option(labels[k]+'  /  '+k,k);
+    byId('list').add(option);
+  }
+  for(const [k,label] of Object.entries(iconsForButton)){
+    const b=document.createElement('button');b.dataset.act=k;
+    b.innerHTML=svg(icons[k]);b.append(document.createTextNode(label));
+    b.disabled=k==='lieDown'?!m.actions.belly:!m.actions[k];
+    b.onclick=()=>request(k);byId('actions').append(b);
+  }
+  layout();idleCount=0;request('idle');
+}
+async function loadFolder(files){
+  if(!files.length)return;
+  const token=++run, selected=new Map(), links=new Map();
+  issue(''); byId('busy').hidden=false;
+  byId('busy').textContent='正在读取清单…';
+  try {
+    for(const file of files){
+      const path=file.webkitRelativePath.split('/').slice(1).join('/');
+      if(path)selected.set(path,file);
+    }
+    const entry=selected.get('pet.json');
+    requireValue(entry,'请选择直接包含 pet.json 的那层文件夹。');
+    const report=parsePack(await entry.text());
+    const warnings=new Set(report.warnings);
+    const tiny=document.createElement('canvas');tiny.width=tiny.height=96;
+    const sample=tiny.getContext('2d',{willReadFrequently:true});
+    for(const [i,file] of report.files.entries()){
+      if(token!==run){release(links);return;}
+      const f=selected.get(file);requireValue(f,'缺少 '+file);
+      try{
+        const bytes=new Uint8Array(await f.arrayBuffer());
+        const alpha=inspectPNG(bytes,report.manifest);
+        const blob=new Blob([bytes],{type:'image/png'});
+        const bitmap=await createImageBitmap(blob);
+        try{
+          sample.clearRect(0,0,96,96);sample.drawImage(bitmap,0,0,96,96);
+          const rgba=sample.getImageData(0,0,96,96).data;
+          let low=255,high=0;
+          for(let j=3;j<rgba.length;j+=4){low=Math.min(low,rgba[j]);high=Math.max(high,rgba[j]);}
+          if(low===255||!alpha)warnings.add('检测到可能没有透明留白的帧，请用深色背景检查。');
+          if(!high)warnings.add(file+' 可能是全透明帧');
+        }finally{bitmap.close();}
+        links.set(file,URL.createObjectURL(blob));
+      }catch(e){throw new Error(file+' · '+e.message);}
+      if(i%5===0)byId('busy').textContent='正在检查图片 '+(i+1)+' / '+report.files.length;
+    }
+    if(token!==run){release(links);return;}
+    report.warnings=[...warnings];
+    install(report,links,'已逐张检查');
+  }catch(e){release(links);if(token===run)issue(e.message);}
+  finally{if(token===run)byId('busy').hidden=true;}
+}
+byId('folder').onchange=e=>{loadFolder([...e.target.files]);e.target.value='';};
+byId('open').onclick=()=>byId('folder').click();
+byId('return').onclick=()=>request('idle');
+byId('list').onchange=e=>request(e.target.value,true);
+byId('prev').onclick=()=>seek(index-1);
+byId('next').onclick=()=>seek(index+1);
+byId('play').onclick=()=>pause(!paused);
+byId('scrub').oninput=e=>seek(Number(e.target.value));
+byId('zones').onchange=paint;byId('small').onchange=layout;
+for(const b of document.querySelectorAll('[data-theme]'))b.onclick=()=>{
+  byId('scene').dataset.bg=b.dataset.theme;
+  for(const item of b.parentNode.children)item.classList.toggle('active',item===b);
+};
+new ResizeObserver(layout).observe(byId('scene'));
+function locate(e){
+  const rect=canvas.getBoundingClientRect(),z=zoneTable();
+  const x=(e.clientX-rect.left)*canvas.width/rect.width,y=(e.clientY-rect.top)*canvas.height/rect.height;
+  for(const key of ['belly','paw','head'])if(hit(z[key],x,y))return key;
+  try {
+    return ctx.getImageData(Math.floor(x),Math.floor(y),1,1).data[3]>30?'body':'';
+  } catch (e) {
+    // Some browsers keep file:// images opaque to pixel inspection.
+    if(e.name!=='SecurityError')throw e;
+    return hit({x:canvas.width*.1,y:canvas.height*.19,w:canvas.width*.79,h:canvas.height*.66},x,y)?'body':'';
+  }
+}
+let lastBody=-1000,previous;
+canvas.onclick=e=>{
+  if(['lieDown','rollBack','bellyRub','petHead'].includes(id)&&!repeating&&!paused)return;
+  const zone=locate(e), now=performance.now();
+  if(zone==='head')request('petHead');
+  if(zone==='belly'&&id==='belly')request('bellyRub');
+  if(zone==='paw')request('paw');
+  if(zone==='body'&&m.actions.belly){
+    if(now-lastBody<460){request('lieDown'); lastBody=-1000;} else lastBody=now;
+  }
+};
+canvas.onpointermove=e=>{
+  const zone=locate(e),now=performance.now();
+  if(!['head','belly'].includes(zone)||!['idle','belly'].includes(id)){previous=null;return;}
+  if(!previous||previous.zone!==zone||now-previous.time>1300)previous={zone,x:e.clientX,y:e.clientY,dx:0,dy:0,time:now};
+  const x=e.clientX-previous.x,y=e.clientY-previous.y;
+  if(x*previous.dx+y*previous.dy<-140){request(zone==='head'?'petHead':'bellyRub');previous=null;}
+  else if(Math.hypot(x,y)>16){previous.x=e.clientX;previous.y=e.clientY;previous.dx=x;previous.dy=y;}
+};
+if(bundled){
+  const parsed=parsePack(JSON.stringify(bundled.manifest));
+  install(parsed,new Map(parsed.files.map(f=>[f,bundled.folder+'/'+f])),'随包预览');
+}
+requestAnimationFrame(loop);
+
+</script>
+</body>
+</html>
