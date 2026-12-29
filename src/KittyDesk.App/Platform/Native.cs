@@ -25,6 +25,10 @@ internal static partial class Native
     [DllImport("user32", CharSet = CharSet.Unicode)] private static extern bool GetMonitorInfoW(nint m, ref MONITORINFOEX i);
     [DllImport("shcore")] private static extern int GetDpiForMonitor(nint m, int type, out uint x, out uint y);
     [DllImport("user32")] public static extern bool GetCursorPos(out POINT p);
+    [DllImport("user32")] private static extern short GetAsyncKeyState(int k);
+    [DllImport("user32")] private static extern int GetSystemMetrics(int i);
+    /// <summary>主键此刻是不是真的按着，不看消息，直接问系统。左右键对调时认右键。</summary>
+    public static bool ButtonHeld => GetAsyncKeyState(GetSystemMetrics(23) != 0 ? 2 : 1) < 0;
     [DllImport("user32")] public static extern bool GetWindowRect(nint h, out RECT r);
     [DllImport("user32")] public static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int hh, uint flags);
     [DllImport("user32")] private static extern nint GetWindow(nint h, uint cmd);
@@ -102,6 +106,9 @@ internal static partial class Native
             handled = true; return 3; // MA_NOACTIVATE
         });
     }
+
+    /// <summary>让鼠标完全穿过这个窗口。</summary>
+    public static void PassThrough(Window w, bool on) { var h = Handle(w); var s = GetWindowLongPtr(h, -20); SetWindowLongPtr(h, -20, on ? s | 0x20 : s & ~0x20); }
 
     public static PxRect Rect(Window w) { GetWindowRect(Handle(w), out var r); return r.ToPx(); }
     /// <summary>排到另一个窗口的正后面，不移动、不激活。</summary>

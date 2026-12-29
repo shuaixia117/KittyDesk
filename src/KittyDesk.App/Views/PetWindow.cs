@@ -169,16 +169,18 @@ internal sealed class PetWindow : Window
     /// <summary>建走路用的窗口要几十毫秒，趁她趴着没事时先建好。</summary>
     public void GetReady()
     {
-        if (_track is not null) return; _track = new(this, _img); var w = _track.Window; Listen(w);
+        if (_track is not null) return; _track = new(this, _img); var w = _track.Window; Listen(w); if (_ignoring) Native.PassThrough(w, true);
         w.MouseRightButtonUp += (_, e) => { e.Handled = true; _views.Halt(); MenuRequested?.Invoke(); };
     }
+    /// <summary>菜单开着时鼠标穿过猫。走动的画面不停重绘，有的系统每次都会把它排到菜单前面，不穿过去就点不中菜单项。</summary>
+    public void IgnoreMouse(bool on) { _ignoring = on; Native.PassThrough(this, on); if (_track is not null) Native.PassThrough(_track.Window, on); }
     public void AbortTravel() => _views.Abort();
     public void HaltTravel() => _views.Halt();
     /// <summary>
     /// 走动时自己的窗口空着，只跟着挪，也不再更新画面，这样每一帧只重绘一个窗口。空的地方点得穿，鼠标都落在走路的画面上。
     /// </summary>
     private void Absent(bool on) { if (_absent == on) return; _absent = on; if (!on && _pic is not null) _img.Source = _pic; _img.Opacity = on ? 0 : 1; }
-    private WalkStage? _track; private readonly Footing _foot = new();
+    private WalkStage? _track; private bool _ignoring; private readonly ReleaseWatch _release = new(); private readonly Footing _foot = new();
 
     /// <summary>播放器每换一帧，按这一帧的位移累计这一趟走了多远（物理像素，不取整），和这一帧一起排队。画面可能晚到，位置也跟着晚到。</summary>
     private double Pace() { if (_p.Touring) return _foot.Step((_m.Facing == "right" ? 1 : -1) * _p.Forward * PixelsPerCanvas * Dpi, Native.Rect(this).X); _foot.Stand(); return double.NaN; }
@@ -306,16 +308,17 @@ internal sealed class PetWindow : Window
     private void OnDown(object s, MouseButtonEventArgs e)
     {
         var w = (Window)s; _views.Halt(); _passing = Traveling; // 走着的时候被点到，先停下。这一下只算叫停，拖得够远才算提起来
-        _press = At(w, e); Native.GetCursorPos(out _p0); w.CaptureMouse(); _g.Down(_passing ? Zone.Body : ZoneAt(_press), _press.X, _press.Y);
+        _press = At(w, e); Native.GetCursorPos(out _p0); w.CaptureMouse(); _release.Down(Native.ButtonHeld); _g.Down(_passing ? Zone.Body : ZoneAt(_press), _press.X, _press.Y);
     }
 
     private void OnMove(object s, MouseEventArgs e)
     {
-        if (e.LeftButton == MouseButtonState.Released && ((Window)s).IsMouseCaptured) { ((Window)s).ReleaseMouseCapture(); return; } // 松手的消息丢了，不能一直粘在鼠标上
+        // 松手的消息丢了，不能一直粘在鼠标上
+        var w = (Window)s; if (w.IsMouseCaptured && _release.Lost(e.LeftButton == MouseButtonState.Pressed, Native.ButtonHeld, e.Timestamp, Environment.TickCount)) { w.ReleaseMouseCapture(); return; }
         Native.GetCursorPos(out var c); void Follow() { MoveTo(_r0.X + c.X - _p0.X, _r0.Y + c.Y - _p0.Y); Moved?.Invoke(); }
         if (_dragging) { Follow(); return; } if (Traveling && !_passing) return;
         // 她还在走，鼠标没动，相对她的位置也会变，所以只看鼠标自己移了多远
-        var p = _passing ? new(_press.X + (c.X - _p0.X) / Dpi, _press.Y + (c.Y - _p0.Y) / Dpi) : At((Window)s, e);
+        var p = _passing ? new(_press.X + (c.X - _p0.X) / Dpi, _press.Y + (c.Y - _p0.Y) / Dpi) : At(w, e);
         switch (_g.Move(ZoneAt(p), p.X, p.Y, Environment.TickCount64))
         {
             case Gesture.Drag: _r0 = Native.Rect(this); _dragging = true; DragStarted?.Invoke(); Follow(); break; // 按下以后她可能又走了几步，从现在的位置提起来

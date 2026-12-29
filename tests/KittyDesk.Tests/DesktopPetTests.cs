@@ -19,6 +19,16 @@ public class DesktopPetTests : TempDir
         Assert.Equal(new PxRect(0, 0, 2880, 1620), ScreenMath.SelectionToPixels(-50, -50, 9999, 9999, 1920, 1080, 2880, 1620));
         Assert.Equal(new PxRect(10, 20, 30, 40), ScreenMath.SelectionToPixels(10, 20, 40, 60, 1920, 1080, 1920, 1080));
     }
+    [Fact] public void 松手消息丢了_下一次移动就放开_排在后面的松手不算丢()
+    {
+        var w = new ReleaseWatch(); w.Down(true);
+        Assert.False(w.Lost(true, true, 100, 100)); Assert.True(w.Lost(false, true, 110, 110));                      // 消息里已经说松开
+        w.Down(true); Assert.False(w.Lost(true, false, 190, 200)); Assert.False(w.Lost(true, false, 200, 203));      // 松开之前的移动还在排队
+        Assert.True(w.Lost(true, false, 216, 217));
+        w.Down(true); Assert.False(w.Lost(true, false, 300, 301)); Assert.False(w.Lost(true, true, 310, 311)); Assert.False(w.Lost(true, false, 320, 321)); // 又按住了，重新算
+        w.Down(false); Assert.False(w.Lost(true, false, 400, 400)); Assert.False(w.Lost(true, false, 500, 500));     // 系统从没说按着，只看消息
+        w.Down(true); Assert.False(w.Lost(true, false, int.MaxValue - 5, int.MaxValue - 2)); Assert.True(w.Lost(true, false, int.MinValue + 20, int.MinValue + 21));
+    }
     [Fact] public void 位置_负坐标屏记住_拔掉副屏回主屏()
     {
         var w = new PxRect(-2000, 500, 300, 210); var p = ScreenMath.Remember(w, [Main, LeftHi], Full); Assert.Equal("B", p.Monitor);

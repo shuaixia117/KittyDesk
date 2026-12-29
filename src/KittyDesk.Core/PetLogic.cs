@@ -211,6 +211,24 @@ public sealed class Zones
 public enum Zone { Body, Head, Belly, Rear, Paw, Mouth }
 public enum Gesture { None, PetHead, RubBelly, RevealBelly, Drag, PawTap, TriplePaw, Tap, OpenNote }
 
+/// <summary>
+/// 按下以后，松手的消息有没有丢。消息里的按键状态只有在收到松手消息时才会更新，所以还要直接问系统。
+/// 系统先说已经松开、松手消息还排在后面是正常的；看到松开以后又来了一次更晚的移动，中间却没有松手，才算丢了。时间是毫秒计数，会绕回。
+/// </summary>
+public sealed class ReleaseWatch
+{
+    private bool _held; private int? _upAt;
+    /// <param name="system">系统此刻是否说主键按着。有的触控和注入输入不会反映在这里，这时只看消息。</param>
+    public void Down(bool system) { _held = system; _upAt = null; }
+    public bool Lost(bool message, bool system, int moved, int now)
+    {
+        if (!message) return true;
+        if (!_held || system) { _upAt = null; return false; }
+        if (_upAt is { } t) return unchecked(moved - t) > 0;
+        _upAt = now; return false;
+    }
+}
+
 /// <summary>把鼠标动作翻译成对猫的意图。不依赖任何界面类型，便于测试。时间单位毫秒，坐标单位逻辑像素。</summary>
 public sealed class GestureRecognizer
 {

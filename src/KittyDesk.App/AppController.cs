@@ -19,7 +19,7 @@ internal sealed class AppController : IDisposable
     private readonly PetWindow _pet; private readonly Bubble _bubble; private readonly DispatcherTimer _clock = new();
     private readonly List<Window> _floaters = []; private readonly List<Window> _hiddenByMeeting = [];
     private TimeSpan _offset; private Glossary _glossary; private BallPlay? _play; private CaptureSession? _capture;
-    private SettingsWindow? _settings; private TranslateCard? _card; private DueReminder? _active; private readonly Roam _roam = new(); private readonly DispatcherTimer _roamTimer = new(); private bool _menuOpen; private bool _focus, _simulating, _letterFromCat; private readonly TimeSpan _realOffset;
+    private SettingsWindow? _settings; private TranslateCard? _card; private DueReminder? _active; private readonly Roam _roam = new(); private readonly DispatcherTimer _roamTimer = new(); private ContextMenu? _menu; private bool _focus, _simulating, _letterFromCat; private readonly TimeSpan _realOffset;
 
     public Profile Profile { get; private set; }
     public DataStore Store => _store;
@@ -175,7 +175,7 @@ internal sealed class AppController : IDisposable
     private void WhenStill(Action then) { if (!_pet.Traveling) { then(); return; } _whenStill = then; _pet.HaltTravel(); }
     private static double Tick => Environment.TickCount64;
     /// <summary>她忙着、睡着、有话要说，或者你正在跟她互动时，不自己走开。</summary>
-    private bool CanRoam => Profile.Pet.Roam && !Sleepy && !Reduced && _surface.PetVisible && _surface.CanNotify && !_menuOpen && !_bubble.Open && !_letterFromCat && _play is null && _settings is null && !_pet.BellyUp && !_pet.Dragging;
+    private bool CanRoam => Profile.Pet.Roam && !Sleepy && !Reduced && _surface.PetVisible && _surface.CanNotify && _menu is null && !_bubble.Open && !_letterFromCat && _play is null && _settings is null && !_pet.BellyUp && !_pet.Dragging;
     private void RestAWhile() { _roam.Rest(Tick); ArmRoam(); }
     private void ArmRoam() { _roamTimer.Stop(); if (!Profile.Pet.Roam || !Roam.Possible(_pet.Pack)) return; _pet.Dispatcher.BeginInvoke(_pet.GetReady, DispatcherPriority.ApplicationIdle); _roamTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_roam.Due - Tick, 1000, 600_000)); _roamTimer.Start(); }
     private void TryRoam()
@@ -244,7 +244,7 @@ internal sealed class AppController : IDisposable
         if (!_surface.Meeting) { Add(_surface.UserHidden ? "叫小猫回来" : "隐藏小猫", ToggleHidden); Add("提醒", () => OpenSettings(1)); }
         if (_simulating) Add("结束模拟次日", EndSimulation);
         Add("设置", () => OpenSettings()); Sep(); Add("完全退出（提醒也会停）", Exit);
-        _menuOpen = true; m.Closed += (_, _) => { _menuOpen = false; _roam.Disturb(Tick); }; Ui.OpenMenu(m, _host.Handle);
+        _menu = m; _pet.IgnoreMouse(true); m.Closed += (_, _) => { if (_menu != m) return; _menu = null; _pet.IgnoreMouse(false); _roam.Disturb(Tick); }; Ui.OpenMenu(m, _host.Handle);
     }
     private void SetRoam(bool on) { Profile.Pet.Roam = on; SaveProfile(); if (!on) _pet.HaltTravel(); RestAWhile(); }
 
