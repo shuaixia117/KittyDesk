@@ -196,7 +196,7 @@ internal sealed class PetWindow : Window
     /// <summary>把她放到别处，走路的画面一起挪。还没走完的话，从新位置接着走，不回原来的路线。</summary>
     public void MoveTo(int x, int y)
     {
-        var r = Native.Rect(this); _track?.Shift(x - r.X, y - r.Y); Native.Move(this, x, y);
+        var r = Native.Rect(this); _track?.Follow(x, y); Native.Move(this, x, y);
         if (_foot.Walking && ScreenMath.MonitorOf(r with { X = x, Y = y }, Native.Monitors()) is { Work: var w }) _foot.MoveTo(x, w.X, w.Right - r.W);
     }
     /// <summary>提着的时候不换窗口，松手再说：两个窗口一起动，位置总有先后，会看到两只。now 表示立刻。</summary>
@@ -300,7 +300,7 @@ internal sealed class PetWindow : Window
     private void Listen(Window w)
     {
         w.MouseMove += OnMove; w.MouseLeftButtonDown += OnDown; w.MouseLeftButtonUp += OnUp;
-        w.LostMouseCapture += (_, _) => { _g.Cancel(); _passing = false; if (!_dragging) return; _dragging = false; DragEnded?.Invoke(); if (!Traveling) EndWalk(); };
+        w.LostMouseCapture += (_, _) => { _g.Cancel(); _passing = false; if (!_dragging) return; _dragging = false; if (PresentationSource.FromVisual(this) is null) return; DragEnded?.Invoke(); if (!Traveling) EndWalk(); }; // 提着时退出，窗口已经关了，不用再放下
     }
     /// <summary>鼠标在猫自己的窗口里的位置。</summary>
     private Point At(Window w, MouseEventArgs e) { var p = e.GetPosition(w); if (w == this) return p; PxRect a = Native.Rect(w), b = Native.Rect(this); return new(p.X + (a.X - b.X) / Dpi, p.Y + (a.Y - b.Y) / Dpi); }
@@ -357,7 +357,7 @@ internal sealed class WalkStage
     /// </summary>
     private const int Empty = 6, Overlap = 24, Front = 3;
     private readonly Window _pet, _w; private readonly Image _src, _img = new() { Stretch = Stretch.Fill, Visibility = Visibility.Hidden };
-    private int _x, _y, _n; private double _dpi = 1; private (int At, Action Do)[] _plan = [];
+    private int _x, _y, _px, _py, _n; private double _dpi = 1; private (int At, Action Do)[] _plan = [];
     /// <summary>她正画在这里。</summary>
     public bool Active { get; private set; }
     /// <summary>还看得见，包括交接时的重叠。</summary>
@@ -377,13 +377,13 @@ internal sealed class WalkStage
     /// <param name="shown">这块画面已经上屏，可以隐去原来的窗口了。</param>
     public void Begin(PxRect pet, int min, int max, double dpi, Action shown)
     {
-        _img.Visibility = Visibility.Hidden; Active = true; _dpi = dpi; (_x, _y) = (pet.X + min, pet.Y); _w.Width = (pet.W + max - min) / dpi; _w.Height = pet.H / dpi; if (!_w.IsVisible) _w.Show();
+        _img.Visibility = Visibility.Hidden; Active = true; _dpi = dpi; (_x, _y) = (pet.X + min, _py = pet.Y); _w.Width = (pet.W + max - min) / dpi; _w.Height = pet.H / dpi; if (!_w.IsVisible) _w.Show();
         Native.Move(_w, _x, _y); Native.Behind(_w, _pet); _img.Source = _src.Source; At(pet.X); Run((Empty, () => _img.Visibility = Visibility.Visible), (Empty + Overlap, () => Native.Above(_w, _pet)), (Empty + Overlap + Front, shown));
     }
-    public void At(int petX) { if (!Active) return; (_img.Width, _img.Height) = (_src.Width, _src.Height); Canvas.SetTop(_img, _src.Margin.Top); Canvas.SetLeft(_img, (petX - _x) / _dpi + _src.Margin.Left); }
+    public void At(int petX) { if (!Active) return; _px = petX; (_img.Width, _img.Height) = (_src.Width, _src.Height); Canvas.SetTop(_img, _src.Margin.Top); Canvas.SetLeft(_img, (petX - _x) / _dpi + _src.Margin.Left); }
     public void Show(BitmapSource b) { if (InUse) _img.Source = b; }
-    /// <summary>连同路线一起挪。两头交接时两个窗口都看得见，也要一起动。</summary>
-    public void Shift(int dx, int dy) { if (InUse) Native.Move(_w, _x += dx, _y += dy); }
+    /// <summary>她被放到了别处，连同路线一起挪。两头交接时两个窗口都看得见，也要一起动。按她应该在的位置算，不看窗口实际在哪：系统可能不让窗口越过屏幕边缘，照实际位置累加会越差越远。</summary>
+    public void Follow(int petX, int petY) { if (InUse) Native.Move(_w, _x += petX - _px, _y += petY - _py); (_px, _py) = (petX, petY); }
     /// <summary>
     /// 猫自己的窗口在底下画好，排到前面盖住了，才清空这块画面。看得见的画面一下子撤掉时，腾出来的地方可能先黑一下，直接撤就是一只全黑的猫。
     /// 窗口也不隐藏、不挪到屏幕外：那样再出现时要从头绘制，有时还会先出现在别的高度。now 表示立刻看不见。
