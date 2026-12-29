@@ -12,20 +12,33 @@ public class ViewPack : IDisposable
     public const int Body = 380; private const double Unit = 128, Pitch = 12 * Math.PI / 180;
     public string Dir { get; } private readonly bool _temp; private readonly double _s; private readonly int _aa;
 
-    /// <param name="turns">带真实转身动画的方向对，例如 ("front","left") 表示从正面转到左侧。</param>
-    public ViewPack(double scale = .25, int idle = 6, int act = 5, string? dir = null, params (string From, string To)[] turns)
+    /// <param name="turns">带真实转身动画的方向对，例如 ("front","left") 表示从正面趴着转到左侧。</param>
+    public ViewPack(double scale = .25, int idle = 6, int act = 5, string? dir = null, params (string From, string To)[] turns) : this(false, scale, idle, act, dir, turns) { }
+
+    /// <param name="roam">再加上起身、站着转身（四个相邻方向来回）、走路、趴下。</param>
+    protected internal ViewPack(bool roam, double scale, int idle, int act, string? dir, (string From, string To)[] turns)
     {
         Dir = dir ?? Directory.CreateTempSubdirectory("kitty-views").FullName; _temp = dir is null; _s = scale; _aa = scale >= 1 ? 2 : 1; Directory.CreateDirectory(Dir);
-        foreach (var c in Cams)
+        var cams = roam ? Cams.Select(c => (c.View, c.Yaw, W: 640, H: 560, Ax: 320, Ay: 500)).ToArray() : Cams; // 转身时身子横过来，画布要装得下
+        foreach (var c in cams)
         {
             var actions = new Dictionary<string, object> { ["idle"] = new { loop = true, frames = Frames(c, "idle", idle, 90, i => (c.Yaw, "idle", (double)i / idle)), zones = Zones(c) } };
             if (c.View != "back") actions["petHead"] = new { next = "idle", frames = Frames(c, "petHead", act, 80, i => (c.Yaw, "petHead", i / (act - 1.0))) };
             if (c.View == "left") actions["paw"] = new { next = "idle", frames = Frames(c, "paw", act, 80, i => (c.Yaw, "paw", i / (act - 1.0))) };
-            var t = turns.Where(t => t.From == c.View).ToDictionary(t => t.To, t => { var d = Cams.First(x => x.View == t.To).Yaw - c.Yaw; d = d > 180 ? d - 360 : d < -180 ? d + 360 : d; return (object)new { frames = Frames(c, "turn-" + t.To, act * 2, 50, i => (c.Yaw + d * (1 - Math.Cos(Math.PI * i / (act * 2 - 1.0))) / 2, "idle", 0)) }; });
+            var t = turns.Where(t => t.From == c.View).ToDictionary(t => t.To, t => { var d = Delta(c.Yaw, cams.First(x => x.View == t.To).Yaw); return (object)new { frames = Frames(c, "turn-" + t.To, act * 2, 50, i => (c.Yaw + d * (1 - Math.Cos(Math.PI * i / (act * 2 - 1.0))) / 2, "idle", 0)) }; });
+            if (roam)
+            {
+                actions["rise"] = new { frames = Frames(c, "rise", act * 2, 50, i => (c.Yaw, "rise", i / (act * 2 - 1.0))) }; actions["settle"] = new { frames = Frames(c, "settle", act * 2, 50, i => (c.Yaw, "rise", 1 - i / (act * 2 - 1.0))) };
+                if (c.View is "left" or "right") actions["walk"] = new { loop = true, stride = 4 * Step * Unit * _s, frames = Frames(c, "walk", act * 3, 60, i => (c.Yaw, "walk", i / (act * 3.0))) };
+                foreach (var to in cams.Where(x => PetPack.Steps(c.View, x.View) == 1)) { var d = Delta(c.Yaw, to.Yaw); t[to.View] = new { standing = true, frames = Frames(c, "walk-turn-" + to.View, act * 3, 50, i => (c.Yaw + d * (1 - Math.Cos(Math.PI * i / (act * 3 - 1.0))) / 2, "stepTurn", i / (act * 3 - 1.0))) }; }
+            }
             Write(c.View, new { name = c.View, prototype = true, canvasWidth = N(c.W), canvasHeight = N(c.H), bodyHeight = N(Body), facing = c.View == "right" ? "right" : "left", anchor = new { x = N(c.Ax), y = N(c.Ay) }, actions, turns = t });
         }
         Write("", new { name = "多视角几何体示例", prototype = true, defaultView = "front", views = Cams.ToDictionary(c => c.View, c => c.View) });
     }
+    private static double Delta(double a, double b) { var d = b - a; return d > 180 ? d - 360 : d < -180 ? d + 360 : d; }
+    /// <summary>走路时一只脚前后摆动的幅度（三维单位）。着地的半轮里身体前进两个幅度，一轮就是四个。</summary>
+    private const double Step = .28;
     private int N(double v) => (int)Math.Round(v * _s);
     private void Write(string sub, object o) => File.WriteAllText(Path.Combine(Dir, sub, "pet.json"), JsonSerializer.Serialize(o, new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
 
@@ -41,9 +54,16 @@ public class ViewPack : IDisposable
     private static List<Part> Parts(string act, double t)
     {
         double b = act == "idle" ? .03 * Math.Sin(2 * Math.PI * t) : 0, nod = act == "petHead" ? .22 * Math.Sin(Math.PI * t) : 0, up = act == "paw" ? Math.Sin(Math.PI * t) : 0;
-        return [new(false, 0, 1.0, 0, .85, .62 + b, 1.35, 0xE8D9B0, true), new(true, .12, 1.95 + b * 2 - nod, 1.15, .55, .5, .55, 0xF3EEE2), new(true, .36, 2.05 + b * 2 - nod, 1.6, .13, .16, .13, 0x33302C), new(true, -.12, 2.05 + b * 2 - nod, 1.63, .08, .1, .1, 0x33302C),
-            new(false, .4, 2.55 + b * 2 - nod, 1.1, .035, .28, .035, 0x6B6259), new(true, .4, 2.86 + b * 2 - nod, 1.1, .1, .1, .1, 0xD0453A), new(false, 0, 1.15 + b, -1.62, .1, .1, .3, 0x5E8C61), new(true, 0, 1.3 + b, -1.95, .2, .2, .2, 0x5E8C61),
-            new(false, .55, .2, .95, .2, .2, .22, 0x8C7B6B), new(false, -.55, .2, .95, .2, .2, .22, 0x8C7B6B), new(false, .55, .2, -.95, .2, .2, .22, 0x8C7B6B), new(false, -.55, .2, -.95, .2, .2, .22, 0x8C7B6B), new(false, 1.0, .75 + .75 * up, .8 + .35 * up, .14, .34, .16, 0xC98A3C)];
+        double lift = act switch { "rise" => .4 * t * t * (3 - 2 * t), "walk" or "stepTurn" => .4, _ => 0 }; if (act == "walk") b = .02 * Math.Sin(4 * Math.PI * t); nod -= lift;
+        // 斜对角的两条腿同时着地。着地时匀速向后，抬起来再向前。
+        Part Leg(double x, double z, double phase)
+        {
+            double dz = 0, up2 = 0, p = (t + phase) % 1; if (act == "walk") (dz, up2) = p < .5 ? (Step * (1 - 4 * p), 0) : (Step * (4 * p - 3), .12 * Math.Sin(2 * Math.PI * (p - .5))); else if (act == "stepTurn") up2 = .1 * Math.Max(0, Math.Sin(4 * Math.PI * (t + phase)));
+            var h = (.4 + lift - up2) / 2; return new(false, x, h + up2, z + dz, .2, h, .22, 0x8C7B6B);
+        }
+        return [new(false, 0, 1.0 + lift, 0, .85, .62 + b, 1.35, 0xE8D9B0, true), new(true, .12, 1.95 + b * 2 - nod, 1.15, .55, .5, .55, 0xF3EEE2), new(true, .36, 2.05 + b * 2 - nod, 1.6, .13, .16, .13, 0x33302C), new(true, -.12, 2.05 + b * 2 - nod, 1.63, .08, .1, .1, 0x33302C),
+            new(false, .4, 2.55 + b * 2 - nod, 1.1, .035, .28, .035, 0x6B6259), new(true, .4, 2.86 + b * 2 - nod, 1.1, .1, .1, .1, 0xD0453A), new(false, 0, 1.15 + b + lift, -1.62, .1, .1, .3, 0x5E8C61), new(true, 0, 1.3 + b + lift, -1.95, .2, .2, .2, 0x5E8C61),
+            Leg(.55, .95, .25), Leg(-.55, .95, .75), Leg(.55, -.95, .75), Leg(-.55, -.95, .25), new(false, 1.0, .75 + lift + .75 * up, .8 + .35 * up, .14, .34, .16, 0xC98A3C)];
     }
     private static readonly Dictionary<char, string[]> Glyphs = new() { ['L'] = ["1....", "1....", "1....", "1....", "1....", "1....", "11111"], ['R'] = ["1111.", "1...1", "1...1", "1111.", "1.1..", "1..1.", "1...1"], ['F'] = ["11111", "1....", "1....", "1111.", "1....", "1....", "1...."], ['B'] = ["1111.", "1...1", "1...1", "1111.", "1...1", "1...1", "1111."] };
     /// <summary>机身的花纹。u 是从这一面正对着看时向右的方向，所以字母在自己那一面总是正的。</summary>
@@ -107,3 +127,5 @@ public class ViewPack : IDisposable
 }
 /// <summary>测试共用的小尺寸版本。</summary>
 public sealed class SmallViewPack() : ViewPack(.25);
+/// <summary>能自己起身、转身、走路的小尺寸版本。</summary>
+public sealed class RoamPack() : ViewPack(true, .25, 4, 3, null, []);

@@ -4,22 +4,27 @@ namespace KittyDesk.Tests;
 /// <summary>多视角包：导入、站位和切换时序。包由 <see cref="ViewPack"/> 临时生成。</summary>
 public class ViewPackTests(SmallViewPack pack) : TempDir, IClassFixture<SmallViewPack>
 {
-    private string Pets => Path.Combine(Dir, "pets"); private static readonly DateTime When = At("2026-03-02 10:00");
-    private string Copy() { var to = Path.Combine(Dir, "src"); foreach (var f in Directory.GetFiles(pack.Dir, "*", SearchOption.AllDirectories)) { var t = Path.Combine(to, Path.GetRelativePath(pack.Dir, f)); Directory.CreateDirectory(Path.GetDirectoryName(t)!); File.Copy(f, t); } return to; }
+    private string Pets => Path.Combine(Dir, "pets"); private static readonly DateTime When = At("2026-03-02 10:00"); private int _copies;
+    private string Copy() { var to = Path.Combine(Dir, "src" + ++_copies); foreach (var f in Directory.GetFiles(pack.Dir, "*", SearchOption.AllDirectories)) { var t = Path.Combine(to, Path.GetRelativePath(pack.Dir, f)); Directory.CreateDirectory(Path.GetDirectoryName(t)!); File.Copy(f, t); } return to; }
     private static void Json(string file, Action<JsonNode> edit) { var j = JsonNode.Parse(File.ReadAllText(file))!; edit(j); File.WriteAllText(file, j.ToJsonString()); }
     private PetPack Installed(string? from = null) { var r = PetImport.Import(from ?? pack.Dir, Pets, When); Assert.Empty(r.Errors); var p = PetPack.Load(Path.Combine(Pets, r.Id!)); Assert.Null(PetImport.WhyUnusable(p)); return p; }
 
-    /// <summary>代替窗口：记下请求的图，由测试决定什么时候备好；其余与 PetWindow 的接法相同。</summary>
+    /// <summary>代替窗口：记下请求的图，由测试决定什么时候备好；其余与 PetWindow 的接法相同。每次换方向都核对换上的图就是播放器接下来要显示的那张。</summary>
     private sealed class Rig
     {
-        public double Now; public readonly PetPlayer P; public readonly ViewSwitcher V; public PetManifest Shown = null!; public readonly List<string> Missing = [], Log = []; public readonly List<(string Dir, string File, Action<bool> Ready)> Asked = []; public bool Auto = true; public readonly List<string> Seen = [];
+        public double Now; public readonly PetPlayer P; public readonly ViewSwitcher<string> V; /// <summary>屏幕上的图。</summary>
+        public string? Screen; public PetManifest Shown = null!; public readonly List<string> Missing = [], Log = []; public readonly List<(string Dir, string File, Action<bool> Ready)> Asked = []; public readonly List<string> Cuts = []; public bool Auto = true; public readonly List<string> Seen = [];
         public Rig(PetPack pack, string? view = null, bool reduced = false)
         {
-            P = new(pack.Views[pack.Default], () => Now, new(1)); V = new(P, (m, f, ready) => { if (Auto) ready(File.Exists(Path.Combine(m.Dir, f))); else Asked.Add((Path.GetFileName(m.Dir), f, ready)); }, (m, start) => { Shown = m; start(); });
-            V.SetPack(pack, view); Shown = V.Manifest; P.SetManifest(Shown); P.SetMood(false, reduced, false); V.Missing += Missing.Add; V.Switched += (v, t) => Log.Add(v + (t ? " 转身" : " 直接")); P.Changed += V.Pump; P.FrameShown += (a, i) => Seen.Add($"{Path.GetFileName(Shown.Dir)}/{a}/{i}"); P.SetActive(true);
+            P = new(pack.Views[pack.Default], () => Now, new(1)); V = new(P, (m, f, ready) => { var name = Path.GetFileName(m.Dir) + "/" + f; void Done(bool ok) => ready(ok ? name : null); if (Auto) Done(File.Exists(Path.Combine(m.Dir, f))); else Asked.Add((Path.GetFileName(m.Dir), f, Done)); },
+                (m, pic, start) => { Shown = m; start(); Screen = pic; Cuts.Add(pic); Assert.Equal(Playing, pic); });
+            V.SetPack(pack, view); Shown = V.Manifest; P.SetManifest(Shown); P.SetMood(false, reduced, false); V.Missing += Missing.Add; V.Switched += (v, t) => Log.Add(v + (t ? " 转身" : " 直接")); P.Changed += V.Pump; P.FrameShown += (a, i) => { Seen.Add($"{Path.GetFileName(Shown.Dir)}/{a}/{i}"); Screen = $"{Path.GetFileName(Shown.Dir)}/{P.Action.Frames[i].File}"; }; P.SetActive(true);
         }
         public void Run(double ms) { var end = Now + ms; while (P.NextDue is { } d && d <= end) { Now = Math.Max(Now, d); P.Tick(); } Now = end; }
-        public bool Interact(string a, bool touch = true) => V.Borrow(a, false, () => P.Interact(a, touch)) || P.Interact(a, touch);
+        private string Playing => $"{Path.GetFileName(Shown.Dir)}/{P.Action.Frames[P.Index].File}";
+        public bool Interact(string a, bool touch = true) => V.Borrow(a, m => P.First(m, a, false), () => P.Interact(a, touch)) || P.Interact(a, touch);
+        public void Preview(string a) { if (!V.Borrow(a, m => P.FirstOfPreview(m, a), () => P.Preview(a))) P.Preview(a); }
+        public void Reveal() { if (!V.Borrow("belly", P.FirstOfReveal, P.RevealBelly)) P.RevealBelly(); }
         public string At => $"{V.Current}:{P.Current}";
     }
 
@@ -133,14 +138,71 @@ public class ViewPackTests(SmallViewPack pack) : TempDir, IClassFixture<SmallVie
     [Fact] public void 侧躺全程留在同一个方向_翻回来之后才换()
     {
         var s = Copy(); Json(Path.Combine(s, "right/pet.json"), j => { var a = j["actions"]!; foreach (var (id, loop) in new[] { ("lieDown", false), ("belly", true), ("rollBack", false) }) { var x = a["petHead"]!.DeepClone(); x["loop"] = loop; a[id] = x; } });
-        var g = new Rig(Installed(s), "back"); Assert.True(g.V.Borrow("belly", false, g.P.RevealBelly)); Assert.Equal("right:lieDown", g.At); g.Run(500); Assert.Equal("right:belly", g.At); g.V.Select("front"); g.Run(3000); Assert.Equal("right:belly", g.At); g.P.EndBelly(); Assert.Equal("right:rollBack", g.At); g.Run(500); Assert.Equal("front:idle", g.At);
+        var g = new Rig(Installed(s), "back"); g.Reveal(); Assert.Equal("right:lieDown", g.At); g.Run(500); Assert.Equal("right:belly", g.At); g.V.Select("front"); g.Run(3000); Assert.Equal("right:belly", g.At); g.P.EndBelly(); Assert.Equal("right:rollBack", g.At); g.Run(500); Assert.Equal("front:idle", g.At);
     }
     [Fact] public void 玩球期间不换方向_结束后执行最后一次选择()
     { var g = new Rig(Installed(), "left"); g.P.Playing = true; g.P.Sustain("watch"); g.V.Select("back"); g.V.Select("right"); g.Run(3000); Assert.Equal("left", g.V.Current); g.P.Playing = false; g.V.Pump(); Assert.Equal("right:idle", g.At); }
     [Fact] public void 预览循环动作时选方向_立即生效()
-    { var s = Copy(); Json(Path.Combine(s, "left/pet.json"), j => { var x = j["actions"]!["paw"]!.DeepClone(); x["loop"] = true; j["actions"]!["sleep"] = x; }); var g = new Rig(Installed(s), "back"); g.V.Borrow("sleep", true, () => g.P.Preview("sleep")); g.Run(2000); Assert.Equal("left:sleep", g.At); g.V.Select("front"); Assert.Equal("front:idle", g.At); }
+    { var s = Copy(); Json(Path.Combine(s, "left/pet.json"), j => { var x = j["actions"]!["paw"]!.DeepClone(); x["loop"] = true; j["actions"]!["sleep"] = x; }); var g = new Rig(Installed(s), "back"); g.Preview("sleep"); g.Run(2000); Assert.Equal("left:sleep", g.At); g.V.Select("front"); Assert.Equal("front:idle", g.At); }
     [Fact] public void 隐藏时选方向_出来后就是新方向()
     { var g = new Rig(Installed()); g.P.SetActive(false); g.V.Select("back"); Assert.Equal("front", g.V.Current); g.P.SetActive(true); Assert.Equal("back:idle", g.At); }
+
+    // ---- 先显示哪张图：备的图与实际开场不一致时，会闪出别的姿势 ----
+    /// <summary>右侧加上侧躺一套动作，每段用不同的图，才分得清先显示的是哪一张。</summary>
+    private string WithBelly(bool lieDown = true)
+    {
+        var s = Copy(); Json(Path.Combine(s, "right/pet.json"), j =>
+        {
+            var a = j["actions"]!; JsonNode Clip(bool loop, params string[] files) => new JsonObject { ["loop"] = loop, ["frames"] = new JsonArray([.. files.Select(f => (JsonNode)new JsonObject { ["file"] = f, ["ms"] = 80 })]) };
+            if (lieDown) a["lieDown"] = Clip(false, "petHead/000.png", "petHead/001.png", "petHead/002.png"); a["belly"] = Clip(true, "petHead/003.png"); a["rollBack"] = Clip(false, "petHead/003.png", "petHead/001.png"); a["pounce"] = Clip(false, "petHead/002.png"); a["watch"] = Clip(true, "petHead/004.png");
+        }); return s;
+    }
+    [Theory, InlineData("front"), InlineData("back")] public void 露肚子要换方向时_先显示侧躺的首帧_不闪出肚子(string from)
+    {
+        var g = new Rig(Installed(WithBelly()), from) { Auto = false }; g.Reveal(); Assert.Equal(("right", "petHead/000.png"), (g.Asked[0].Dir, g.Asked[0].File)); g.Seen.Clear(); g.Asked[0].Ready(true); Assert.Equal(("right:lieDown", "right/petHead/000.png"), (g.At, g.Screen));
+        g.Run(500); Assert.Equal(["right/idle/0", "right/lieDown/0", "right/lieDown/1", "right/lieDown/2", "right/belly/0"], g.Seen.Take(5)); Assert.True(g.P.BellyUp);
+    }
+    [Fact] public void 减少动态或没有侧躺时_直接显示露肚子()
+    {
+        var g = new Rig(Installed(WithBelly()), "front", true) { Auto = false }; g.Reveal(); Assert.Equal("petHead/003.png", g.Asked[0].File); g.Asked[0].Ready(true); Assert.Equal("right:belly", g.At);
+        g = new(Installed(WithBelly(false)), "front") { Auto = false }; g.Reveal(); Assert.Equal("petHead/003.png", g.Asked[0].File); g.Asked[0].Ready(true); Assert.Equal("right:belly", g.At); Assert.True(g.P.BellyUp);
+    }
+    [Fact] public void 设置里预览露肚子_仍直接显示这个片段()
+    {
+        var g = new Rig(Installed(WithBelly()), "front"); g.Preview("belly"); Assert.Equal(("right:belly", false), (g.At, g.P.BellyUp)); Assert.Equal(["right/petHead/003.png"], g.Cuts); g.Run(3000); Assert.Equal("right:belly", g.At); g.Preview("idle"); Assert.Equal("front:idle", g.At);
+        g.Preview("lieDown"); Assert.Equal("right/petHead/000.png", g.Cuts[^1]); g = new(Installed(WithBelly()), "front", true); g.Preview("lieDown"); Assert.Equal("right/petHead/002.png", g.Cuts[^1]); g.Run(1200); g.Preview("paw"); Assert.Equal("left/paw/002.png", g.Cuts[^1]); // 一次性动作在减少动态时停在代表姿势
+    }
+    [Fact] public void 换方向去玩球_先显示盯球()
+    { var g = new Rig(Installed(WithBelly()), "front") { Auto = false }; Assert.True(g.V.Borrow("pounce", m => g.P.First(m, "watch", true), () => { g.P.Playing = true; g.P.Sustain("watch"); })); g.Asked[0].Ready(true); Assert.Equal(("right:watch", "right/petHead/004.png"), (g.At, g.Screen)); }
+
+    // ---- 准备好的图晚到、乱序、失败 ----
+    [Fact] public void 过期的图晚到_不替换正在显示的画面()
+    {
+        var g = new Rig(Installed(), "right") { Auto = false }; g.V.Select("front"); g.V.Select("right"); g.V.Select("front"); Assert.Equal(2, g.Asked.Count); g.Asked[1].Ready(true); Assert.Equal("front:idle", g.At); g.Interact("petHead"); g.Run(170); var (at, n, screen) = (g.At, g.P.Serial, g.Screen); Assert.Equal("front/petHead/002.png", screen);
+        g.Asked[0].Ready(true); Assert.Equal((at, n, screen), (g.At, g.P.Serial, g.Screen)); Assert.Single(g.Cuts); g.Asked[0].Ready(false); Assert.Empty(g.Missing); // 过期的失败也不提示
+    }
+    [Fact] public void 两次准备逆序完成_转身后换上的是自己那张()
+    {
+        using var t = new ViewPack(.25, 6, 5, null, ("front", "left")); var g = new Rig(Installed(t.Dir), "front") { Auto = false }; g.V.Select("back"); g.V.Select("left"); g.Asked[1].Ready(true); Assert.Equal("front:turns.left", g.At); g.Run(100);
+        g.Asked[0].Ready(true); g.Asked[0].Ready(false); g.Run(500); Assert.Equal("left:idle", g.At); Assert.Equal(["left/idle/000.png"], g.Cuts); Assert.Empty(g.Missing); // 转身途中，另一个方向的图晚到或失败
+    }
+    [Fact] public void 准备期间重新导入_旧素材的图作废()
+    {
+        var g = new Rig(Installed(), "left") { Auto = false }; g.V.Select("back"); g.Interact("petHead"); g.V.Borrow("paw", m => g.P.First(m, "paw", false), () => Assert.Fail("旧素材的动作不该执行")); var p = PetPack.Load(g.V.Pack.Dir); PetImport.WhyUnusable(p); g.V.SetPack(p, "left"); g.Shown = g.V.Manifest; g.P.SetManifest(g.Shown);
+        g.Asked[0].Ready(true); g.Asked[0].Ready(false); Assert.Equal("left:idle", g.At); Assert.Empty(g.Cuts); Assert.Empty(g.Missing); g.V.Select("back"); g.Asked[^1].Ready(true); Assert.Equal("back:idle", g.At);
+    }
+    [Fact] public void 准备期间开关减少动态_重新准备要先显示的那张()
+    {
+        var g = new Rig(Installed(WithBelly()), "front") { Auto = false }; g.Reveal(); g.P.SetMood(false, true, false); g.Asked[0].Ready(true); Assert.Equal("front:idle", g.At); Assert.Equal("petHead/003.png", g.Asked[1].File); g.Asked[1].Ready(true); Assert.Equal(["right/petHead/003.png"], g.Cuts); Assert.Equal("right:belly", g.At);
+    }
+    [Fact] public void 眨眼时也能借用别的方向_准备期间开始眨眼也不吞掉()
+    {
+        var s = WithBelly(); Json(Path.Combine(s, "front/pet.json"), j => j["actions"]!["blink"] = j["actions"]!["petHead"]!.DeepClone()); var p = Installed(s);
+        var g = new Rig(p, "front") { Auto = false }; g.P.Interact("blink"); g.Run(100); Assert.Equal("front:blink", g.At); g.Reveal(); g.Asked[0].Ready(true); Assert.Equal("right:lieDown", g.At); // 与右侧自己眨眼时双击的反应一致
+        g = new(p, "front") { Auto = false }; g.Reveal(); g.P.Interact("blink"); g.Asked[0].Ready(true); Assert.Equal("right:lieDown", g.At);
+        g = new(p, "front") { Auto = false }; g.P.Interact("blink"); g.V.Select("back"); Assert.Empty(g.Asked); g.Run(500); g.Asked[0].Ready(true); Assert.Equal("back:idle", g.At); // 只换方向不着急，等眨完
+        g = new(p, "front") { Auto = false }; g.Reveal(); g.P.Interact("petHead"); g.Asked[0].Ready(true); g.Run(5000); Assert.Equal("front:idle", g.At); Assert.Empty(g.Cuts); // 准备期间开始了别的动作，过后不补做
+    }
 
     // ---- 减少动态、信封 ----
     [Fact] public void 减少动态_直接换到目标方向的静止画面()
@@ -173,7 +235,7 @@ public class ViewPackTests(SmallViewPack pack) : TempDir, IClassFixture<SmallVie
 
 public class DemoPack
 {
-    /// <summary>导出一份可以在设置里导入的示例包：把环境变量 KITTY_VIEW_DEMO 设为要写入的新文件夹。正面和左侧之间带转身动画，其余方向直接切换。</summary>
+    /// <summary>导出一份可以在设置里导入的示例包：把环境变量 KITTY_VIEW_DEMO 设为要写入的新文件夹。带起身、站着转身、走路和趴下，会自己活动。</summary>
     [LocalPackFact("KITTY_VIEW_DEMO")] public void 导出多视角示例包()
-    { using var _ = new ViewPack(1, 24, 16, Environment.GetEnvironmentVariable("KITTY_VIEW_DEMO"), ("front", "left"), ("left", "front")); }
+    { using var _ = new ViewPack(true, .75, 20, 8, Environment.GetEnvironmentVariable("KITTY_VIEW_DEMO"), []); }
 }

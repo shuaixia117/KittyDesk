@@ -97,13 +97,13 @@ public class FullPackTests(SyntheticPack pack) : TempDir, IClassFixture<Syntheti
     public void 提前准备接下来会用到的动作(string now, string next)
     {
         var m = Load(); var p = Player(m); if (now == "watch") { p.Playing = true; p.Sustain("watch"); } else if (now == "belly") p.RevealBelly();
-        var up = p.Upcoming.ToHashSet(); Assert.All(m.Actions[next].Frames, f => Assert.Contains(f.File, up));
+        var up = p.Upcoming.SelectMany(a => a.Frames).Select(f => f.File).ToHashSet(); Assert.All(m.Actions[next].Frames, f => Assert.Contains(f.File, up));
     }
     [Fact] public void 缓存装满时_不会把马上要用的挤掉又重新解码()
     {
         // 200% 缩放、猫高 140：每帧约 1.1 MB，预算只放得下全部素材的一小部分。
         var m = Load(); var p = Player(m); long bytes = 697 * 423 * 4; var c = new FrameCache<object>(FrameCache<object>.DefaultBudget); var decoded = 0; var clip = -1; var late = 0;
-        void Pump() { if (clip != p.Serial) { clip = p.Serial; c.Clip = [.. p.Action.Frames.Select(f => f.File)]; } c.Position = p.Index; for (var n = 0; n < 3; n++) { if (c.Missing(bytes, p.Upcoming) is not [var f, ..]) break; c.Put(f, f, bytes); decoded++; } if (c.Get(p.Action.Frames[p.Index].File) is null) late++; }
+        void Pump() { if (clip != p.Serial) { clip = p.Serial; c.Clip = [.. p.Action.Frames.Select(f => f.File)]; } c.Position = p.Index; for (var n = 0; n < 3; n++) { if (c.Missing(bytes, p.Upcoming.SelectMany(a => a.Frames).Select(f => f.File)) is not [var f, ..]) break; c.Put(f, f, bytes); decoded++; } if (c.Get(p.Action.Frames[p.Index].File) is null) late++; }
         void Play(double ms) { for (var t = 0.0; t < ms; t += 20) { Run(p, 20); Pump(); } }
         Play(2000); p.Interact("petHead"); Play(2200); p.Interact("lookUp"); Play(1800); p.Interact("stretch"); Play(2300);
         decoded = 0; p.RevealBelly(); Play(1200); var lie = decoded; p.Interact("bellyRub"); Play(2400); p.EndBelly(); Play(1200);
@@ -129,7 +129,7 @@ public class FullPackTests(SyntheticPack pack) : TempDir, IClassFixture<Syntheti
             Run(p, 1); if (ended) break; if (clip != p.Serial) { clip = p.Serial; shown = -1; c.Clip = [.. p.Action.Frames.Select(f => f.File)]; }
             c.Position = p.Index; if (busy is not null && _now >= ready) { c.Put(busy, busy, 295_000); busy = null; }
             if (c.Latest(shown) is { } b) { if (b.Index != shown) images++; shown = b.Index; g.OnScreen(b.Index); }
-            if (busy is null && c.Missing(295_000, p.Upcoming) is [var f, ..]) { busy = f; ready = _now + decodeMs; }
+            if (busy is null && c.Missing(295_000, p.Upcoming.SelectMany(a => a.Frames).Select(f => f.File)) is [var f, ..]) { busy = f; ready = _now + decodeMs; }
         }
         Assert.True(images >= Math.Min(17, 831 / decodeMs - 2), $"只换了 {images} 次画面"); Assert.InRange(contact - t0, 185, 185 + 2 * decodeMs + 60);
     }

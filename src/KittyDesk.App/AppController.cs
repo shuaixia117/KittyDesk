@@ -19,7 +19,7 @@ internal sealed class AppController : IDisposable
     private readonly PetWindow _pet; private readonly Bubble _bubble; private readonly DispatcherTimer _clock = new();
     private readonly List<Window> _floaters = []; private readonly List<Window> _hiddenByMeeting = [];
     private TimeSpan _offset; private Glossary _glossary; private BallPlay? _play; private CaptureSession? _capture;
-    private SettingsWindow? _settings; private TranslateCard? _card; private DueReminder? _active; private bool _focus, _simulating, _letterFromCat; private readonly TimeSpan _realOffset;
+    private SettingsWindow? _settings; private TranslateCard? _card; private DueReminder? _active; private readonly Roam _roam = new(); private readonly DispatcherTimer _roamTimer = new(); private bool _menuOpen; private bool _focus, _simulating, _letterFromCat; private readonly TimeSpan _realOffset;
 
     public Profile Profile { get; private set; }
     public DataStore Store => _store;
@@ -39,10 +39,11 @@ internal sealed class AppController : IDisposable
         Ui.ApplyTheme();
 
         _pet = new(LoadPet(Profile.Pet.SkinId), Profile.Pet.View); _bubble = new(_pet); _bubble.Shown += w => Track(w);
-        _pet.Gestured += OnGesture; _pet.Moved += _bubble.Follow; _pet.DragStarted += () => _play?.Stop(false); _pet.DragEnded += OnDragEnded;
+        _pet.Gestured += OnGesture; _pet.Moved += _bubble.Follow; _pet.DragStarted += () => { _play?.Stop(false); _pet.HaltTravel(); }; _pet.DragEnded += OnDragEnded;
         _pet.MenuRequested += OpenMenu; _pet.ResizeRequested += d => { Profile.Pet.HeightDip = Math.Clamp(Profile.Pet.HeightDip + d, PetSettings.MinHeight, PetSettings.MaxHeight); ResizePet(); SaveProfile(); };
 
         _pet.ViewChanged += (v, turned) => Log.Info($"pet-view {v} {(turned ? "转身动画" : "直接切换")}");
+        _pet.Traveled += () => { RememberPlace(); RememberView(); RestAWhile(); var then = _whenStill; _whenStill = null; then?.Invoke(); };
         _pet.ViewMissing += v => { RememberView(); Say($"{PetPack.NameOf(v)}的素材打不开，先不转了。"); };
 
         _host = new(instance); _host.Command += Execute; _host.TrayMenu += OpenMenu; _host.TrayClick += () => Execute(AppCommand.Show);
@@ -58,7 +59,7 @@ internal sealed class AppController : IDisposable
         if (_store.IsFirstRun && !quiet) _pet.Dispatcher.BeginInvoke(() => Say(Profile.FirstMeeting, 14, new("好呀", () => _pet.Interact("petHead", false), true), new("看看设置", () => OpenSettings())), DispatcherPriority.ContextIdle);
         else if (bad.Count > 0) _pet.Dispatcher.BeginInvoke(() => HotkeyConflict(bad), DispatcherPriority.ContextIdle);
 
-        _clock.Tick += (_, _) => OnClock(); ScheduleClock(); _pet.Dispatcher.BeginInvoke(OnClock, DispatcherPriority.ApplicationIdle);
+        _roamTimer.Tick += (_, _) => TryRoam(); RestAWhile(); _clock.Tick += (_, _) => OnClock(); ScheduleClock(); _pet.Dispatcher.BeginInvoke(OnClock, DispatcherPriority.ApplicationIdle);
         Log.Info("start " + typeof(AppController).Assembly.GetName().Version + " " + Environment.OSVersion.Version);
     }
 
@@ -91,7 +92,7 @@ internal sealed class AppController : IDisposable
         _play?.Stop(); _active = d;
         var o = d.Occurrence; var min = Profile.ReminderDefaults.SnoozeMinutes; var goodnight = d.Reminder.Action == Reminder.GoodnightAction;
         var act = d.Reminder.Action switch { "stretch" or Reminder.GoodnightAction => "stretch", "paw" => "paw", _ => "lookUp" };
-        _pet.EndBelly(); _pet.Interact(act, false);
+        WhenStill(() => { _pet.EndBelly(); _pet.Interact(act, false); });
         var tail = new[] { new BubbleButton($"稍后 {min} 分钟", () => _reminders.Snooze(o, Now, min)), new BubbleButton("今天跳过", () => _reminders.SkipToday(o)) };
         BubbleButton[] head = goodnight
             ? [new("留一句", () => { _reminders.Complete(o); WriteNote(); }, true), new("直接晚安", () => { _reminders.Complete(o); _pet.Interact("blink", false); })]
@@ -108,7 +109,7 @@ internal sealed class AppController : IDisposable
 
     private void ApplySurface()
     {
-        if (!_surface.PetVisible) _play?.Stop();
+        if (!_surface.PetVisible) { _play?.Stop(); _pet.AbortTravel(); }
         if (_surface.PetVisible && !_pet.IsVisible) { _pet.Show(); PlacePet(); Native.SetWindowPos(Native.Handle(_pet), Native.HWND_TOPMOST, 0, 0, 0, 0, 0x13); ApplyMood(); }
         else if (!_surface.PetVisible && _pet.IsVisible) _pet.Hide();
         _host.SetTip(Tip);
@@ -125,7 +126,8 @@ internal sealed class AppController : IDisposable
     private void ToggleHidden() { _surface.UserHidden = Profile.Pet.Hidden = !_surface.UserHidden; SaveProfile(); if (_surface.UserHidden) _bubble.Close(); ApplySurface(); }
 
     private bool Reduced => Profile.Pet.ReducedMotion == "on" || Profile.Pet.ReducedMotion != "off" && !SystemParameters.ClientAreaAnimation;
-    private void ApplyMood() => _pet.SetMood(_focus || Now.Hour >= 23 || Now.Hour < 6, Reduced, _letterFromCat);
+    private bool Sleepy => _focus || Now.Hour >= 23 || Now.Hour < 6;
+    private void ApplyMood() { if (Reduced) _pet.AbortTravel(); _pet.SetMood(Sleepy, Reduced, _letterFromCat); }
 
     private void OnPower(object s, PowerModeChangedEventArgs e) { if (e.Mode == PowerModes.Resume) _pet.Dispatcher.BeginInvoke(OnClock, DispatcherPriority.Background); }
     private void OnSession(object s, SessionSwitchEventArgs e)
@@ -133,7 +135,7 @@ internal sealed class AppController : IDisposable
         if (e.Reason is SessionSwitchReason.SessionLock or SessionSwitchReason.SessionUnlock)
             _pet.Dispatcher.BeginInvoke(() => { _surface.Locked = e.Reason == SessionSwitchReason.SessionLock; if (!_surface.Locked) OnClock(); });
     }
-    private void OnDisplayChanged() { _capture?.Cancel(); _play?.Stop(false); PlacePet(); _bubble.Follow(); foreach (var w in _floaters.ToList()) { var r = Native.Rect(w); if (ScreenMath.MonitorOf(r, Native.Monitors()) is { } m && m.Bounds.Overlap(r) == 0) { var c = ScreenMath.Clamp(r, m.Work); Native.Move(w, c.X, c.Y); } } }
+    private void OnDisplayChanged() { _capture?.Cancel(); _play?.Stop(false); _pet.AbortTravel(); PlacePet(); _bubble.Follow(); foreach (var w in _floaters.ToList()) { var r = Native.Rect(w); if (ScreenMath.MonitorOf(r, Native.Monitors()) is { } m && m.Bounds.Overlap(r) == 0) { var c = ScreenMath.Clamp(r, m.Work); Native.Move(w, c.X, c.Y); } } }
 
     // ---------- 猫 ----------
     private PxRect PetSize() { var m = Native.Monitors(); var p = Profile.Pet.Placement; var s = (m.FirstOrDefault(x => x.Id == p?.Monitor) ?? m.FirstOrDefault(x => x.Primary) ?? m[0]).Scale; return new(0, 0, (int)(_pet.Width * s), (int)(_pet.Height * s)); }
@@ -143,33 +145,54 @@ internal sealed class AppController : IDisposable
         var z = PetSize();
         for (var i = 0; i < 2; i++)
         {
-            var r = ScreenMath.Restore(Profile.Pet.Placement, z.W, z.H, Native.Monitors(), _pet.Foot); Native.Move(_pet, r.X, r.Y);
+            var r = ScreenMath.Restore(Profile.Pet.Placement, z.W, z.H, Native.Monitors(), _pet.Foot); _pet.MoveTo(r.X, r.Y);
             if (!_pet.IsVisible) return; _pet.UpdateLayout(); z = Native.Rect(_pet);
         }
     }
     /// <summary>任务栏或系统缩放变了：等窗口调整完再按脚底重新放。拖动和玩球途中不动，结束时自然会归位。</summary>
-    private void Reseat() => _pet.Dispatcher.BeginInvoke(() => { if (_play is null && !_pet.Dragging) { PlacePet(); _bubble.Follow(); } }, DispatcherPriority.Background);
+    private void Reseat() => _pet.Dispatcher.BeginInvoke(() => { if (_play is null && !_pet.Dragging && !_pet.Traveling) { PlacePet(); _bubble.Follow(); } }, DispatcherPriority.Background);
 
     /// <summary>改大小或换素材，脚底锚点不动。</summary>
     private void ResizePet(PetPack? next = null)
     {
-        _play?.Stop(); var old = Native.Rect(_pet); var foot = _pet.Foot;
+        _play?.Stop(); _pet.AbortTravel(); var old = Native.Rect(_pet); var foot = _pet.Foot;
         if (next is not null) { _pet.SetPack(next, Profile.Pet.View); Profile.Pet.View = _pet.View == "" ? null : _pet.View; } _pet.Resize(Profile.Pet.HeightDip); if (!_pet.IsVisible) return;
         _pet.UpdateLayout(); var r = Native.Rect(_pet); var m = ScreenMath.MonitorOf(old, Native.Monitors()); if (m is null) return;
-        r = ScreenMath.KeepFoot(old, foot, r.W, r.H, _pet.Foot, m); Native.Move(_pet, r.X, r.Y); RememberPlace(); _bubble.Follow();
+        r = ScreenMath.KeepFoot(old, foot, r.W, r.H, _pet.Foot, m); _pet.MoveTo(r.X, r.Y); RememberPlace(); _bubble.Follow();
     }
     private void OnDragEnded()
     {
         var ms = Native.Monitors(); var r = Native.Rect(_pet);
-        if (ScreenMath.MonitorOf(r, ms) is { } m) { r = ScreenMath.Settle(r, m, _pet.Foot); Native.Move(_pet, r.X, r.Y); }
+        if (ScreenMath.MonitorOf(r, ms) is { } m) { r = ScreenMath.Settle(r, m, _pet.Foot); _pet.MoveTo(r.X, r.Y); }
         RememberPlace(); SaveProfile(); _bubble.Follow();
     }
     private void RememberPlace() => Profile.Pet.Placement = ScreenMath.Remember(Native.Rect(_pet), Native.Monitors(), _pet.Foot);
     private void RememberView() { Profile.Pet.View = _pet.View == "" ? null : _pet.View; SaveProfile(); }
 
+    // ---------- 自己走动 ----------
+    private Action? _whenStill;
+    /// <summary>走着的时候先停稳、趴下，再做别的。没在走就马上做。后来的顶掉前面的。</summary>
+    private void WhenStill(Action then) { if (!_pet.Traveling) { then(); return; } _whenStill = then; _pet.HaltTravel(); }
+    private static double Tick => Environment.TickCount64;
+    /// <summary>她忙着、睡着、有话要说，或者你正在跟她互动时，不自己走开。</summary>
+    private bool CanRoam => Profile.Pet.Roam && !Sleepy && !Reduced && _surface.PetVisible && _surface.CanNotify && !_menuOpen && !_bubble.Open && !_letterFromCat && _play is null && _settings is null && !_pet.BellyUp && !_pet.Dragging;
+    private void RestAWhile() { _roam.Rest(Tick); ArmRoam(); }
+    private void ArmRoam() { _roamTimer.Stop(); if (!Profile.Pet.Roam || !Roam.Possible(_pet.Pack)) return; _pet.Dispatcher.BeginInvoke(_pet.GetReady, DispatcherPriority.ApplicationIdle); _roamTimer.Interval = TimeSpan.FromMilliseconds(Math.Clamp(_roam.Due - Tick, 1000, 600_000)); _roamTimer.Start(); }
+    private void TryRoam()
+    {
+        if (_pet.Traveling) { _roamTimer.Stop(); return; } if (_roam.Due > Tick) { ArmRoam(); return; }
+        if (CanRoam && RoamNow()) { _roamTimer.Stop(); return; } _roam.Disturb(Tick); ArmRoam();
+    }
+    /// <summary>现在就动一次。只在当前屏幕的工作区里横着走，不改高低。</summary>
+    public bool RoamNow()
+    {
+        var r = Native.Rect(_pet); if (ScreenMath.MonitorOf(r, Native.Monitors()) is not { } m) return false; var k = _pet.PixelsPerCanvas * m.Scale;
+        return _roam.Next(_pet.Pack, _pet.View, (r.X - m.Work.X) / k, (m.Work.Right - r.Right) / k) is { } way && _pet.Travel(way);
+    }
+
     private void OnGesture(Gesture g)
     {
-        if (_play is not null) return;
+        _roam.Disturb(Tick); if (_play is not null) return;
         switch (g)
         {
             case Gesture.PetHead: if (_pet.Interact("petHead")) Purr(); break;
@@ -187,7 +210,7 @@ internal sealed class AppController : IDisposable
     {
         if (_play is not null) { _play.Stop(); return; }
         if (!_surface.PetVisible || Reduced || !_pet.CanPlayBall) return;
-        _bubble.Close(); _pet.EndBelly(); _pet.FaceBall(() => { if (_play is not null) return; _play = new(_pet); _play.Ended += () => _play = null; _play.Start(); });
+        _bubble.Close(); WhenStill(() => { _pet.EndBelly(); _pet.FaceBall(() => { if (_play is not null) return; _play = new(_pet); _play.Ended += () => _play = null; _play.Start(); }); });
     }
 
     private void ShowNear(Window w)
@@ -207,12 +230,6 @@ internal sealed class AppController : IDisposable
         var m = new ContextMenu();
         void Add(string s, Action a, string key = "", bool check = false, bool on = true) { var i = new MenuItem { Header = s, InputGestureText = key, IsChecked = check, IsEnabled = on }; i.Click += (_, _) => m.Dispatcher.BeginInvoke(a, DispatcherPriority.Background); m.Items.Add(i); }
         void Sep() => m.Items.Add(new Separator());
-        void Views()
-        {
-            var v = new MenuItem { Header = "朝向" };
-            foreach (var d in PetPack.Directions) { var has = _pet.Pack.Views.ContainsKey(d); var i = new MenuItem { Header = PetPack.NameOf(d) + (has ? "" : "（还缺素材）"), IsEnabled = has, IsChecked = d == _pet.View, MinWidth = 96 }; i.Click += (_, _) => m.Dispatcher.BeginInvoke(() => { if (_pet.SelectView(d)) RememberView(); }, DispatcherPriority.Background); v.Items.Add(i); }
-            m.Items.Add(v);
-        }
         var k = Profile.Shortcuts;
         Add("截图", () => Execute(AppCommand.Capture), k.Capture); Add("翻译", OpenEmptyCard, k.Translate); Sep();
         if (!_surface.Meeting)
@@ -220,15 +237,16 @@ internal sealed class AppController : IDisposable
             Add("留一张便签", WriteNote); if (_notes.All.Count > 0) Add("看看便签", ReadNotes);
             if (Profile.UsableLetters.Count > 0) Add("拆小纸条", OpenLetter);
             if (_surface.PetVisible) Add(_play is not null ? "收球" : _pet.CanPlayBall ? "玩球" : "玩球（还缺扑球动作）", TogglePlay, on: !Reduced && _pet.CanPlayBall || _play is not null);
-            if (_surface.PetVisible && _pet.Pack.Multi) Views();
-            var sleeps = _pet.Pack.Views[_pet.View].Has("sleep"); Add(sleeps ? "专注（小猫去睡）" : "专注（还缺睡觉动作）", () => { _focus = !_focus; ApplyMood(); }, check: _focus, on: sleeps || _focus); Sep();
+            if (_surface.PetVisible && _pet.Pack.Multi) { var can = Roam.Possible(_pet.Pack); Add(can ? "自己走动" : "自己走动（还缺转身动作）", () => SetRoam(!Profile.Pet.Roam), check: can && Profile.Pet.Roam, on: can); }
+            var sleeps = _pet.CanSleep; Add(sleeps ? "专注（小猫去睡）" : "专注（还缺睡觉动作）", () => { _focus = !_focus; ApplyMood(); }, check: _focus, on: sleeps || _focus); Sep();
         }
         Add("组会模式", () => SetMeeting(!_surface.Meeting), k.Meeting, _surface.Meeting);
         if (!_surface.Meeting) { Add(_surface.UserHidden ? "叫小猫回来" : "隐藏小猫", ToggleHidden); Add("提醒", () => OpenSettings(1)); }
         if (_simulating) Add("结束模拟次日", EndSimulation);
         Add("设置", () => OpenSettings()); Sep(); Add("完全退出（提醒也会停）", Exit);
-        Ui.OpenMenu(m, _host.Handle);
+        _menuOpen = true; m.Closed += (_, _) => { _menuOpen = false; _roam.Disturb(Tick); }; Ui.OpenMenu(m, _host.Handle);
     }
+    private void SetRoam(bool on) { Profile.Pet.Roam = on; SaveProfile(); if (!on) _pet.HaltTravel(); RestAWhile(); }
 
     public async void Execute(AppCommand c)
     {
@@ -242,7 +260,7 @@ internal sealed class AppController : IDisposable
                 case AppCommand.Settings: OpenSettings(); break;
                 case AppCommand.Play: TogglePlay(); break;
                 case AppCommand.Exit: Exit(); break;
-                case AppCommand.Show: if (_surface.Meeting || _surface.Capturing) break; if (_surface.UserHidden) ToggleHidden(); PlacePet(); _pet.Interact("lookUp", false); break;
+                case AppCommand.Show: if (_surface.Meeting || _surface.Capturing) break; if (_surface.UserHidden) ToggleHidden(); if (_pet.Traveling) break; PlacePet(); _pet.Interact("lookUp", false); break; // 走着就让她走，看得见
             }
         }
         catch (Exception e) { Log.Error("command " + c, e); Recover(); }
@@ -348,10 +366,12 @@ internal sealed class AppController : IDisposable
     // ---------- 设置 ----------
     public void OpenSettings(int tab = 0)
     {
-        if (_settings is null) { _settings = new(this); _settings.Closed += (_, _) => { _settings = null; if (_card is not null) _card.Window.Topmost = true; }; Track(_settings); _settings.Show(); }
+        if (_settings is null) { _settings = new(this); _settings.Closed += (_, _) => { _settings = null; _pet.Topmost = true; if (_card is not null) _card.Window.Topmost = true; }; Track(_settings); _settings.Show(); }
         if (_card is not null) _card.Window.Topmost = false; // 卡片先让开，文字还在
-        _settings.SelectTab(tab); _settings.Activate();
+        _settings.SelectTab(tab); _settings.Activate(); YieldToSettings();
     }
+    /// <summary>屏幕小、猫又宽时，设置窗口怎么放都躲不开猫。猫先退到它后面，不挡住保存按钮；关掉设置再回到最前。</summary>
+    private void YieldToSettings() { if (_settings is not null) _pet.Topmost = Native.Rect(_settings).Overlap(Native.Rect(_pet)) == 0; }
 
     /// <summary>返回没注册上的快捷键，设置页据此提示。</summary>
     public List<(AppCommand Cmd, string Key)> Apply(Profile p)
@@ -362,8 +382,8 @@ internal sealed class AppController : IDisposable
         var pet = !skin ? null : p.Pet.SkinId is { } id ? TryLoadPet(SkinDir(id)) : LoadPet(null);
         if (skin && pet is null) { p.Pet.SkinId = Profile.Pet.SkinId; Say("新素材读不出来，先继续用现在的猫。", 8); }
         Profile = p; SaveProfile(); Autostart.Set(p.Pet.StartWithWindows);
-        if (size) { ResizePet(pet); SaveProfile(); }
-        ApplyMood(); _host.SetTip(Tip);
+        if (size) { ResizePet(pet); SaveProfile(); YieldToSettings(); }
+        ApplyMood(); RestAWhile(); _host.SetTip(Tip);
         return ApplyHotkeys();
     }
     public void SetGlossary(IEnumerable<Term> t) { _glossary.Replace(t); SaveGlossary(); }
@@ -403,8 +423,11 @@ internal sealed class AppController : IDisposable
         catch (Exception e) { Log.Info("pet-load 拒绝：" + PetImport.Explain(e)); Log.Error("pet-load", e); }
         return null;
     }
-    public void PreviewAction(string a) { _play?.Stop(); _pet.EndBelly(); _pet.Preview(a); }
-    public void PreviewReminder(Reminder r) { if (_surface.CanNotify) { _pet.Interact(r.Action == "stretch" || r.Action == Reminder.GoodnightAction ? "stretch" : r.Action, false); _bubble.Show(Call(r.Messages.FirstOrDefault(m => m.Trim() != "") ?? r.Label), 12, null, new BubbleButton("这是预览，不会记录", () => { })); } }
+    /// <summary>设置里看某个方向。站着的转身也接得上时一路转过去，否则直接换。</summary>
+    public void PreviewView(string v) => WhenStill(() => { _play?.Stop(); _pet.EndBelly(); if (Roam.Route(_pet.Pack, _pet.View, v) is not { Count: > 0 } way || !_pet.Travel(way)) { if (_pet.SelectView(v)) RememberView(); } });
+    public void PreviewRoam() => WhenStill(() => { _play?.Stop(); _pet.EndBelly(); RoamNow(); });
+    public void PreviewAction(string a) => WhenStill(() => { _play?.Stop(); _pet.EndBelly(); _pet.Preview(a); });
+    public void PreviewReminder(Reminder r) { if (_surface.CanNotify) { WhenStill(() => _pet.Interact(r.Action == "stretch" || r.Action == Reminder.GoodnightAction ? "stretch" : r.Action, false)); _bubble.Show(Call(r.Messages.FirstOrDefault(m => m.Trim() != "") ?? r.Label), 12, null, new BubbleButton("这是预览，不会记录", () => { })); } }
 
     // ---------- 模拟次日 ----------
     /// <summary>只在内存里把时间拨到明早，结束后丢弃期间的一切改动。</summary>

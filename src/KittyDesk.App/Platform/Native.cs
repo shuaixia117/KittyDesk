@@ -27,6 +27,7 @@ internal static partial class Native
     [DllImport("user32")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32")] public static extern bool GetWindowRect(nint h, out RECT r);
     [DllImport("user32")] public static extern bool SetWindowPos(nint h, nint after, int x, int y, int w, int hh, uint flags);
+    [DllImport("user32")] private static extern nint GetWindow(nint h, uint cmd);
     [DllImport("user32", EntryPoint = "GetWindowLongPtrW")] private static extern nint GetWindowLongPtr(nint h, int i);
     [DllImport("user32", EntryPoint = "SetWindowLongPtrW")] private static extern nint SetWindowLongPtr(nint h, int i, nint v);
     [DllImport("user32")] public static extern nint GetForegroundWindow();
@@ -103,6 +104,10 @@ internal static partial class Native
     }
 
     public static PxRect Rect(Window w) { GetWindowRect(Handle(w), out var r); return r.ToPx(); }
+    /// <summary>排到另一个窗口的正后面，不移动、不激活。</summary>
+    public static void Behind(Window w, Window front) => SetWindowPos(Handle(w), Handle(front), 0, 0, 0, 0, 0x1 | 0x2 | 0x10);
+    /// <summary>排到另一个置顶窗口的正前面，不越过更前面的菜单和气泡。</summary>
+    public static void Above(Window w, Window other) { Behind(w, other); var p = GetWindow(Handle(other), 3); SetWindowPos(Handle(w), p == 0 ? HWND_TOPMOST : p, 0, 0, 0, 0, 0x1 | 0x2 | 0x10); }
     public static void Move(Window w, int x, int y) => SetWindowPos(Handle(w), 0, x, y, 0, 0, 0x1 | 0x4 | 0x10);
     public static void Place(Window w, PxRect r) => SetWindowPos(Handle(w), HWND_TOPMOST, r.X, r.Y, r.W, r.H, 0x10);
 

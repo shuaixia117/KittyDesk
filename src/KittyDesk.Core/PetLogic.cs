@@ -72,7 +72,9 @@ public sealed class PetManifest
         if (Facing is not ("left" or "right")) err.Add("facing 只能是 left 或 right。");
         foreach (var (id, a) in Actions.Concat(Turns.Select(t => KeyValuePair.Create("turns." + t.Key, t.Value))))
         {
-            var turn = id.StartsWith("turns."); if (!turn && !KnownActions.Contains(id)) other.Add($"{id}：不认识的动作名，不会被用到。");
+            var turn = id.StartsWith("turns."); if (id == Roam.Walk && !(a.Travel > 0 && a.Travel < CanvasWidth * 4)) other.Add("walk：没有写 stride 或逐帧的 forward（前进多少画布像素），暂时不会自己走。");
+            if (id == Roam.Walk && Actions.ContainsKey(Roam.Start) != Actions.ContainsKey(Roam.Stop)) other.Add("start 和 stop 要一起提供，暂时不会自己走。");
+            if (id is Roam.Start or Roam.Walk or Roam.Stop && a.Frames.Any(f => Math.Abs(f.Forward) > CanvasWidth)) { other.Add($"{id}：有一帧的 forward 超过画布宽度，按 0 处理。"); foreach (var f in a.Frames) if (Math.Abs(f.Forward) > CanvasWidth) f.Forward = 0; } if (!turn && !KnownActions.Contains(id) && !Roam.Actions.Contains(id)) other.Add($"{id}：不认识的动作名，不会被用到。");
             var (loss, gone) = a.Sift(id == "pounce", f =>
             {
                 string full; try { full = Path.GetFullPath(Path.Combine(Dir, f.File)); } catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException) { err.Add($"{id}：有一帧的文件名无效。"); return false; }
@@ -137,6 +139,19 @@ public sealed class PetAction
     public string? Next { get; set; }
     /// <summary>pounce：爪子碰到球的帧序号，从 0 开始。</summary>
     public int ContactFrame { get; set; }
+    /// <summary>walk：走完一轮前进多少画布像素，匀速。按脚踩在地上的那段位移量，填错会打滑。帧上写了 forward 时以 forward 为准。</summary>
+    public double Stride { get; set; }
+    /// <summary>
+    /// stop：从走路途中的哪一帧可以接进来。键是 walk 或 start，值按那个动作的帧序号排列，写接到本动作的第几帧，空表示这一帧接不上。
+    /// 接的是同一个步态相位的下一帧，脚步才连得上。不写时只在走完一轮后从头接。
+    /// </summary>
+    public Dictionary<string, int?[]>? Enter { get; set; }
+    /// <summary>逐帧写了位移，不是匀速。</summary>
+    [JsonIgnore] public bool Paced => Frames.Any(f => f.Forward != 0);
+    /// <summary>播完一轮前进多少画布像素。</summary>
+    [JsonIgnore] public double Travel => Paced ? Frames.Sum(f => f.Forward) : Stride;
+    /// <summary>turns：这段转身是站着转的，首尾接站姿（rise 的末帧、settle 的首帧）。不写就是趴着转。</summary>
+    public bool Standing { get; set; }
     public Zones? Zones { get; set; }
 
     /// <summary>因缺帧被停用的原因，为空表示没有停用。</summary>
@@ -158,11 +173,18 @@ public sealed class PetAction
         Present = [.. _listed.Where((_, i) => ok[i])!]; Frames = loss.Severe ? [] : [.. Present]; Disabled = null; ContactFrame = _contact;
         if (loss.Severe) Disabled = (!loss.KeyMissing ? "" : _contact < 0 || _contact >= loss.Total ? $"触球帧 contactFrame={_contact} 不在 0 到 {loss.Total - 1} 之间，" : $"触球帧 {_listed[_contact]?.File ?? "（空条目）"} 缺失，") + $"缺 {loss.Missing}/{loss.Total} 帧、最长连续 {loss.Longest} 帧";
         else if (hasContact) ContactFrame = ok.Take(_contact).Count(x => x);
+        // 跳过的帧不能带走位移，否则脚会滑：并到下一张还在的图上，末尾的并到最后一张。相位对应关系不再可靠，不用了。
+        if (loss.Missing > 0) { Enter = null; if (!loss.Severe) { var kept = 0; var debt = 0.0; for (var i = 0; i < ok.Count; i++) if (!ok[i]) debt += _listed[i]?.Forward ?? 0; else { if (debt != 0) Frames[kept] = new() { File = Frames[kept].File, Ms = Frames[kept].Ms, Forward = Frames[kept].Forward + debt }; debt = 0; kept++; } if (debt != 0) Frames[^1] = new() { File = Frames[^1].File, Ms = Frames[^1].Ms, Forward = Frames[^1].Forward + debt }; } }
         return (loss, gone);
     }
 }
 
-public sealed class PetFrame { public string File { get; set; } = ""; public int Ms { get; set; } = 100; }
+public sealed class PetFrame
+{
+    public string File { get; set; } = ""; public int Ms { get; set; } = 100;
+    /// <summary>start、walk、stop：换到这一帧时，比上一帧往前多少画布像素。朝哪边都写正数。</summary>
+    public double Forward { get; set; }
+}
 public sealed class Pt { public double X { get; set; } public double Y { get; set; } }
 
 public sealed class Box

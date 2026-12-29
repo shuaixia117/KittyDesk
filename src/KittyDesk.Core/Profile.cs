@@ -81,6 +81,8 @@ public sealed class PetSettings
     public string? SkinId { get; set; }
     /// <summary>多视角素材上次选的方向；空 = 素材的默认方向。</summary>
     public string? View { get; set; }
+    /// <summary>自己起身、转身和走动。素材没有这些动作时不起作用。</summary>
+    public bool Roam { get; set; } = true;
     public bool Hidden { get; set; }
     public PetPlacement? Placement { get; set; }
 }

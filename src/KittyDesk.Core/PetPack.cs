@@ -62,6 +62,19 @@ public sealed class PetPack
         return (err, warn);
     }
 
+    private readonly Dictionary<(string, string, string), bool> _repeats = [];
+    /// <summary>
+    /// 从 from 转到 via、接着转到 to 时，前一段的最后一张和后一段的第一张是不是同一张图。是的话只显示一次，否则经过中间那个方向时会顿一下。
+    /// </summary>
+    public bool Repeats(string from, string via, string to)
+    {
+        if (_repeats.TryGetValue((from, via, to), out var same)) return same;
+        if (_views.TryGetValue(from, out var a) && _views.TryGetValue(via, out var b) && a.Turns.TryGetValue(via, out var x) && b.Turns.TryGetValue(to, out var y) && x.Frames.Count > 0 && y.Frames.Count > 1)
+            try { FileInfo p = new(Path.Combine(a.Dir, x.Frames[^1].File)), q = new(Path.Combine(b.Dir, y.Frames[0].File)); same = p.Length == q.Length && File.ReadAllBytes(p.FullName).AsSpan().SequenceEqual(File.ReadAllBytes(q.FullName)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        return _repeats[(from, via, to)] = same;
+    }
+
     /// <summary>启动时去掉不能用的方向，其余照常。</summary>
     internal void Drop(string view, string why) { _views.Remove(view); Log.Add($"停用 {view}：{why}"); }
 }

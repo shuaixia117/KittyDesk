@@ -10,7 +10,7 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
     private const int MaxChain = 4;
     private readonly Random _rng = rng ?? Random.Shared;
     private PetManifest _m = manifest;
-    private Action? _done; private bool _active, _sustain, _dozing, _carrying; private int _chain;
+    private Action? _done; private bool _active, _sustain, _dozing, _carrying; private int _chain, _rounds = 1; private double _carry; private double? _from; private Func<int, Action?>? _exit;
     private double? _frameDue, _restDue, _bellyDue;
 
     /// <summary>每一帧都会通知，包括迟到时补上的帧。玩球靠它对上爪子碰到球的那一帧。</summary>
@@ -25,28 +25,39 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
     public int Serial { get; private set; }
     public bool BellyUp { get; private set; }
     public bool Playing { get; set; }
+    /// <summary>正在自己活动：起身、转身、走路或趴下。</summary>
+    public bool Touring { get; private set; }
+    /// <summary>自己活动时，换到现在这一帧前进了多少画布像素。朝哪边都是正数。</summary>
+    public double Forward { get; private set; }
+    /// <summary>这一段接着上一段的姿势，不需要淡化。</summary>
+    public bool Joined { get; private set; }
     public bool Reduced { get; private set; }
     public bool CanPlayBall => _m.Resolve("pounce") != "idle";
     /// <summary>可以换方向：窗口可见，处在静息姿态，没有侧躺、转身或玩球。</summary>
     public bool AtRest => _active && _sustain && !BellyUp && !Playing && Current == _m.Resolve(Base);
+    /// <summary>可以为了借用别的方向的动作离开。比静息多一种：眨眼、动耳朵、摆尾尖随时能打断，与不用换方向时的反应一致。</summary>
+    public bool CanLeave => AtRest || _active && !BellyUp && !Playing && !_sustain && Current is "blink" or "ear" or "tail";
     public double? NextDue => new[] { _frameDue, _restDue, _bellyDue }.Min();
 
-    /// <summary>当前情形下接下来可能播放的动作的图片，按需要的先后排列，供提前解码。</summary>
-    public IEnumerable<string> Upcoming => (Playing ? ["watch", "crouch", "pounce", Base] : BellyUp ? ["belly", "bellyRub", "rollBack", "idle"] : new[] { Base, "petHead" }).SelectMany(a => Of(a).Frames).Select(f => f.File);
+    /// <summary>正在播的动作播完这一轮就结束，不会再从头循环。</summary>
+    public bool LastRound => !_sustain && _rounds <= 1;
+
+    /// <summary>当前情形下接下来可能播放的动作，按需要的先后排列，供提前解码。</summary>
+    public IEnumerable<PetAction> Upcoming => (Playing ? ["watch", "crouch", "pounce", Base] : Touring ? [Base] : BellyUp ? ["belly", "bellyRub", "rollBack", "idle"] : new[] { Base, "petHead" }).Select(Of);
 
     /// <summary>动作没写点击区时沿用同一姿势的点击区；睡着和翻身时姿势不同，不借用。</summary>
-    public Zones? Zones => Action.Zones ?? (BellyUp ? Of("belly").Zones : Current is "sleep" or "rollBack" || Current.StartsWith(TurnPrefix) ? null : Of("idle").Zones);
+    public Zones? Zones => Action.Zones ?? (Touring ? null : BellyUp ? Of("belly").Zones : Current is "sleep" or "rollBack" || Current.StartsWith(TurnPrefix) ? null : Of("idle").Zones);
 
     private PetAction Of(string name) => _m.Actions[_m.Resolve(name)];
     private string Base => _carrying ? "carry" : BellyUp ? "belly" : _dozing ? "sleep" : "idle";
-    private const string TurnPrefix = "turns.";
-    private bool Turning => !_sustain && (Current is "lieDown" or "rollBack" || Current.StartsWith(TurnPrefix));
+    public const string TurnPrefix = "turns.";
+    private bool Turning => !_sustain && (Touring || Current is "lieDown" or "rollBack" || Current.StartsWith(TurnPrefix));
 
     public void SetManifest(PetManifest m) { var on = _active; SetActive(false); _m = m; SetActive(on); }
 
     public void SetActive(bool on)
     {
-        _active = on; _frameDue = _restDue = _bellyDue = null; _done = null; BellyUp = false;
+        _active = on; _frameDue = _restDue = _bellyDue = null; _done = null; BellyUp = Touring = false;
         if (on) Start(_m.Resolve(Base), true, null); else Changed?.Invoke();
     }
 
@@ -67,12 +78,30 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
     /// <summary>播转身动画，播完回调。没有素材、减少动态或正在做别的动作时返回 false。</summary>
     public bool Turn(string to, Action done)
     {
-        if (!AtRest || Reduced || !_m.Turns.TryGetValue(to, out var a) || a.Frames.Count == 0) return false;
-        Begin(TurnPrefix + to, a, false, done); return true;
+        if (!CanLeave || Reduced || !_m.Turns.TryGetValue(to, out var a) || a.Frames.Count == 0 || a.Standing) return false;
+        Touring = Joined = false; Begin(TurnPrefix + to, a, false, done); return true;
     }
 
-    /// <summary>换到清单 m 后最先显示的图，供切换前先解码。action 为空表示静息姿态。</summary>
-    public string First(PetManifest m, string? action = null, bool sustain = false) { var id = m.Resolve(action ?? Base); var a = m.Actions[id]; return a.Frames[Entry(id, a, sustain || action is null)].File; }
+    // ---- 换到清单 m 之后最先显示哪张图，供切换前先解码。每个入口都要与它实际怎么开始播一致，否则会闪出别的姿势 ----
+    /// <summary>静息姿态。</summary>
+    public string First(PetManifest m) => First(m, Base, true);
+    public string First(PetManifest m, string action, bool sustain) { var id = m.Resolve(action); var a = m.Actions[id]; return a.Frames[Entry(id, a, sustain)].File; }
+    /// <summary>对应 <see cref="Preview"/>：循环动作从头播，一次性动作在减少动态时停在代表姿势。</summary>
+    public string FirstOfPreview(PetManifest m, string action) => First(m, action, m.Actions[m.Resolve(action)].Loop);
+    /// <summary>对应 <see cref="RevealBelly"/>：先侧躺再露肚子，要的是侧躺的首帧。减少动态或没有侧躺时才直接是露肚子。</summary>
+    public string FirstOfReveal(PetManifest m) => Reduced || !m.Has("lieDown") ? First(m, "belly", true) : First(m, "lieDown", false);
+
+    /// <summary>自己活动中的一段，播 loops 轮后回调。不算静息，也不接受触摸反应；用别的方式开始动作就算中断，不再回调。</summary>
+    /// <param name="entry">从第几帧开始，用于按步态相位接上一段。</param>
+    /// <param name="joined">首帧接着上一段的末帧。</param>
+    public void Tour(string clip, int loops, Action done, int entry = 0, bool joined = true)
+    {
+        if (!_active) return; var a = clip.StartsWith(TurnPrefix) ? _m.Turns[clip[TurnPrefix.Length..]] : _m.Actions[clip];
+        Touring = true; Joined = joined; Begin(clip, a, false, done, Math.Clamp(entry, 0, a.Frames.Count - 1)); _rounds = loops;
+    }
+
+    /// <summary>不再继续循环，播完这一轮就结束。每一帧播完先问一次 exit，它给出接法时马上转过去。</summary>
+    public void Leave(Func<int, Action?>? exit) { if (Touring) (_exit, _rounds) = (exit, 1); }
 
     public void Sustain(string name)
     {
@@ -116,16 +145,18 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
 
     public void EndBelly() { if (!BellyUp) return; BellyUp = false; _bellyDue = null; if (Reduced) Rest(); else Once("rollBack", Rest); }
 
-    private void Start(string resolved, bool sustain, Action? done) => Begin(resolved, _m.Actions[resolved], sustain, done);
+    private void Start(string resolved, bool sustain, Action? done) { Touring = Joined = false; Begin(resolved, _m.Actions[resolved], sustain, done); }
 
     // 减少动态：只切到代表姿势，停一下就回去。翻身的中间帧不是能停住的姿势，用最后一帧。
     private int Entry(string id, PetAction a, bool sustain) => !Reduced || sustain ? 0 : id is "lieDown" or "rollBack" ? a.Frames.Count - 1 : a.Frames.Count / 2;
 
-    private void Begin(string id, PetAction a, bool sustain, Action? done)
+    private void Begin(string id, PetAction a, bool sustain, Action? done, int? entry = null)
     {
-        Current = id; Action = a; _sustain = sustain; _done = done; _frameDue = _restDue = null; Index = Entry(id, a, sustain);
+        Current = id; Action = a; _sustain = sustain; _done = done; _rounds = 1; _frameDue = _restDue = null; Index = entry ?? Entry(id, a, sustain); _exit = null;
+        // 自己活动的各段首尾相接，按原定时刻往下排，不因为计时器迟到而拖慢。
+        var at = Touring && _from is { } t ? t : clock(); _from = null; Forward = Touring ? _carry + (a.Paced ? a.Frames[Index].Forward : 0) : 0; _carry = 0;
         var s = ++Serial; Show(); if (s != Serial) return;
-        Schedule(clock()); Changed?.Invoke();
+        Schedule(at); Changed?.Invoke();
     }
 
     private void Show() => FrameShown?.Invoke(Current, Index);
@@ -149,12 +180,16 @@ public sealed class PetPlayer(PetManifest manifest, Func<double> clock, Random? 
 
     private void Advance(double at)
     {
-        if (!_sustain && (Reduced || Index + 1 >= Action.Frames.Count)) { Finish(); return; }
-        var wrapped = Index + 1 >= Action.Frames.Count; Index = wrapped ? 0 : Index + 1;
+        _from = null; if (Touring) { _from = at; if (_exit?.Invoke(Index) is { } go) { _exit = null; go(); return; } }
+        if (!_sustain && (Reduced || Index + 1 >= Action.Frames.Count && --_rounds <= 0)) { if (Touring) _carry = Even(Index); Finish(); return; }
+        var wrapped = Index + 1 >= Action.Frames.Count; Forward = Touring ? Even(Index) : 0; Index = wrapped ? 0 : Index + 1; if (Touring && Action.Paced) Forward = Action.Frames[Index].Forward;
         var s = Serial; Show(); if (s != Serial) return;
-        if (wrapped && RestRange() is { } r) _restDue = at + _rng.Next(r.Min, r.Max + 1);
+        if (wrapped && _sustain && RestRange() is { } r) _restDue = at + _rng.Next(r.Min, r.Max + 1);
         else _frameDue = at + Action.Frames[Index].Ms;
     }
+
+    /// <summary>只写了 stride 的匀速走路：播完第 i 帧走了多少。首帧就是站姿，最后一帧那一步要到下一段才迈完。</summary>
+    private double Even(int i) => Current == Roam.Walk && !Action.Paced ? Action.Stride * Action.Frames[i].Ms / Action.Frames.Sum(f => f.Ms) : 0;
 
     /// <summary>静息动作两轮之间的停顿。用一次性动作顶替时没有写停顿，给一个默认值，避免连着重复。</summary>
     private (int Min, int Max)? RestRange()

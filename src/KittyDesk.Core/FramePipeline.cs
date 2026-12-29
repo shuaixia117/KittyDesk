@@ -12,13 +12,15 @@ public sealed class FrameCache<T>(long budget) where T : class
     public const long DefaultBudget = 96L << 20;
     private const int Lookahead = 6;
     private readonly Dictionary<string, (T Img, long Bytes)> _d = []; private readonly LinkedList<string> _lru = new();
-    private IReadOnlyList<string> _clip = []; private HashSet<string> _inClip = [], _wanted = [];
+    private IReadOnlyList<string> _clip = []; private HashSet<string> _inClip = [], _wanted = []; private bool _once;
     public long Budget => budget;
     public long Bytes { get; private set; }
     public int Count => _d.Count;
     /// <summary>正在播的动作的文件，按播放顺序。</summary>
-    public IReadOnlyList<string> Clip { get => _clip; set { _clip = value; _inClip = [.. value]; Position = 0; } }
+    public IReadOnlyList<string> Clip { get => _clip; set { _clip = value; _inClip = [.. value]; Position = 0; _once = false; } }
     public int Position { get; set; }
+    /// <summary>最近一次 <see cref="Missing"/> 的结果里，前几张是马上要用的，其余可以慢慢来。</summary>
+    public int Urgent { get; private set; }
 
     public T? Get(string k) { if (!_d.TryGetValue(k, out var v)) return null; _lru.Remove(k); _lru.AddLast(k); return v.Img; }
 
@@ -39,39 +41,44 @@ public sealed class FrameCache<T>(long budget) where T : class
         while (Bytes > budget && _d.Count > 1 && Victim(k) is { } v) { Bytes -= _d[v].Bytes; _d.Remove(v); _lru.Remove(v); }
     }
 
+    /// <summary>只留正在播的和接下来可能用到的。走完一趟就趴很久，那么多方向的图不必一直占着内存。</summary>
+    public void Trim() { foreach (var k in _lru.Where(k => !_inClip.Contains(k) && !_wanted.Contains(k)).ToList()) { Bytes -= _d[k].Bytes; _d.Remove(k); _lru.Remove(k); } }
     public void Clear() { _d.Clear(); _lru.Clear(); Bytes = 0; }
 
     private string? Victim(string keep)
     {
-        foreach (var k in _lru) if (k != keep && !_inClip.Contains(k) && !_wanted.Contains(k)) return k;
+        foreach (var k in _lru) if (k != keep && !_wanted.Contains(k) && (_once || !_inClip.Contains(k))) return k;
         foreach (var k in _lru) if (k != keep && !_inClip.Contains(k)) return k;
         string? far = null; var seen = new HashSet<string>();
         for (var i = 0; i < _clip.Count; i++) { var k = _clip[(Position + i) % _clip.Count]; if (seen.Add(k) && k != keep && _d.ContainsKey(k)) far = k; }
         return far;
     }
 
-    /// <summary>接下来该解码哪些帧，按需要的先后排列。放得下就整段备好，放不下只提前备一小段。likely 是可能马上用到的其他动作。</summary>
-    public List<string> Missing(long frameBytes, IEnumerable<string> likely)
+    /// <summary>接下来该解码哪些帧，按需要的先后排列。放得下就整段备好，放不下只提前备一小段。</summary>
+    /// <param name="likely">可能马上用到的其他动作，按先后排列。</param>
+    /// <param name="once">这一段播完就换下一段。播过的帧不再要，快到末尾时接着备下一段的开头。</param>
+    public List<string> Missing(long frameBytes, IEnumerable<string> likely, bool once = false)
     {
+        _once = once;
         var room = (int)Math.Clamp(budget / Math.Max(1, frameBytes), 1, 10_000); var want = new List<string>(); var seen = new HashSet<string>();
-        var span = _inClip.Count <= room ? _clip.Count : Math.Min(_clip.Count, Math.Max(1, Math.Min(Lookahead, room - 1)));
+        var fits = _inClip.Count <= room; var few = Math.Max(1, Math.Min(Lookahead, room - 1)); int left = once ? _clip.Count - Position : _clip.Count, span = fits ? left : Math.Min(left, few);
         for (var i = 0; i < span; i++) { var k = _clip[(Position + i) % _clip.Count]; if (seen.Add(k)) want.Add(k); }
-        if (_inClip.Count <= room) foreach (var k in likely) { if (seen.Count >= room) break; if (seen.Add(k)) want.Add(k); }
+        var most = fits ? room : once ? few : 0; foreach (var k in likely) { if (seen.Count >= most) break; if (seen.Add(k)) want.Add(k); }
         // 记住这批，腾地方时别把它们挤掉，否则会挤掉又重新解码，来回折腾。
-        _wanted = seen; want.RemoveAll(_d.ContainsKey); return want;
+        _wanted = seen; Urgent = want.Take(Lookahead).Count(k => !_d.ContainsKey(k)); want.RemoveAll(_d.ContainsKey); return want;
     }
 }
 
 /// <summary>
 /// 后台解码。一条线程，没活时休眠。优先级保持普通：调低的话，仿真占满所有核心时会一直等不到时间，猫就不动了。
-/// 结果经 post 回到界面线程。
+/// 结果经 post 回到界面线程。马上要用的一口气解完，提前备着的解一张歇一会儿：连着解几十张时，界面会卡住，正在播的反而漏帧。
 /// 每次 Request 都替换整个待办，已经用不上的帧不再解码。坏帧只试一次。除解码外都在界面线程调用。
 /// </summary>
 public sealed class FrameLoader<T>(Action<Action> post) : IDisposable where T : class
 {
     private readonly object _gate = new();
     private Func<string, T?> _decode = _ => null; private List<string> _want = []; private readonly HashSet<string> _busy = [], _bad = [];
-    private int _gen; private Thread? _thread; private bool _stop;
+    private int _gen, _rush; private Thread? _thread; private bool _stop;
     /// <summary>解码失败时第二个参数为空。</summary>
     public event Action<string, T?>? Loaded;
 
@@ -80,12 +87,13 @@ public sealed class FrameLoader<T>(Action<Action> post) : IDisposable where T : 
     /// <summary>换素材或换尺寸。之前还没送达的结果全部作废。</summary>
     public void Reset(Func<string, T?> decode) { lock (_gate) { _gen++; _decode = decode; _want = []; _busy.Clear(); _bad.Clear(); } }
 
-    public void Request(IEnumerable<string> files)
+    /// <param name="urgent">前几张是马上要用的。</param>
+    public void Request(IReadOnlyList<string> files, int urgent = int.MaxValue)
     {
         lock (_gate)
         {
             if (_stop) return;
-            _want = [.. files.Where(f => !_busy.Contains(f) && !_bad.Contains(f))]; if (_want.Count == 0) return;
+            bool Free(string f) => !_busy.Contains(f) && !_bad.Contains(f); _want = [.. files.Where(Free)]; _rush = files.Take(urgent).Count(Free); if (_want.Count == 0) return;
             if (_thread is null) { _thread = new(Work) { IsBackground = true, Name = "帧解码" }; _thread.Start(); }
             Monitor.Pulse(_gate);
         }
@@ -93,16 +101,18 @@ public sealed class FrameLoader<T>(Action<Action> post) : IDisposable where T : 
 
     private void Work()
     {
+        long calm = 0; // 不急的话，下一张等到什么时候
         while (true)
         {
             string f; Func<string, T?> decode; int gen;
             lock (_gate)
             {
-                while (_want.Count == 0 && !_stop) Monitor.Wait(_gate);
+                while (!_stop) { if (_want.Count == 0) Monitor.Wait(_gate); else if (_rush == 0 && calm - Environment.TickCount64 is > 0 and var ms) Monitor.Wait(_gate, (int)ms); else break; }
                 if (_stop) return;
-                f = _want[0]; _want.RemoveAt(0); _busy.Add(f); decode = _decode; gen = _gen;
+                f = _want[0]; _want.RemoveAt(0); if (_rush > 0) _rush--; _busy.Add(f); decode = _decode; gen = _gen;
             }
-            T? img; try { img = decode(f); } catch { img = null; }
+            var start = Environment.TickCount64; T? img; try { img = decode(f); } catch { img = null; }
+            var end = Environment.TickCount64; calm = end + Math.Clamp(2 * (end - start), 10, 60);
             post(() => { lock (_gate) { if (gen != _gen || _stop) return; _busy.Remove(f); if (img is null) _bad.Add(f); } Loaded?.Invoke(f, img); });
         }
     }
@@ -135,21 +145,30 @@ public sealed class CrossFade
 /// </summary>
 public sealed class FrameGate
 {
-    private readonly List<(string Action, int Index)> _due = []; private int _serial;
+    private readonly List<(string Action, int Index, double Mark)> _due = []; private int _serial;
     public event Action<string, int>? Presented;
+    /// <summary>最近通知的那一帧登记时附带的数，例如它该在的位置。</summary>
+    public double Mark { get; private set; } = double.NaN;
 
-    public void Due(string action, int index, int serial) { if (serial != _serial) { _serial = serial; _due.Clear(); } _due.Add((action, index)); }
+    public void Due(string action, int index, int serial, double mark = double.NaN) { if (serial != _serial) { _serial = serial; _due.Clear(); } _due.Add((action, index, mark)); }
 
     /// <summary>第 index 帧已经上屏，或者确定打不开、只能沿用上一帧。它之前来不及显示的帧一并补上通知。</summary>
     public void OnScreen(int index)
     {
         var n = _due.FindLastIndex(d => d.Index == index) + 1; if (n == 0) return;
-        var ready = _due.GetRange(0, n); _due.RemoveRange(0, n); foreach (var (a, i) in ready) Presented?.Invoke(a, i);
+        var ready = _due.GetRange(0, n); _due.RemoveRange(0, n); foreach (var (a, i, m) in ready) { Mark = m; Presented?.Invoke(a, i); }
     }
 }
 
 public static class Pixels
 {
+    /// <summary>从上往下第一行看得清的像素，也就是耳尖在哪一行。零星几根毛不算。整张透明时返回图高。</summary>
+    public static int Top(ReadOnlySpan<byte> px, int w, int h)
+    {
+        for (var y = 0; y < h; y++) { var n = 0; for (var i = y * w * 4 + 3; i < (y + 1) * w * 4; i += 4) if (px[i] >= 128 && ++n >= 3) return y; }
+        return h;
+    }
+
     /// <summary>
     /// 按面积平均缩小预乘 alpha 的 32 位图。系统缩放器对调色板图可能只取最近的点，细毛会断、边缘会缺；自己算结果固定，也不会混进透明处的黑色。
     /// </summary>

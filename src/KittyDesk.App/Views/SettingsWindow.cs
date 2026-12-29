@@ -78,7 +78,7 @@ internal sealed class SettingsWindow : Window
         return Page(Field("猫的名字", Box(_p.CatName, v => _p.CatName = v)), Field("怎么称呼你", Box(_p.Nickname, v => _p.Nickname = v), "可以留空。"),
             Field("小纸条的署名", Box(_p.Signature, v => _p.Signature = v)), Field("猫的高度", Ui.Row(size, With(label, new(10, 3, 0, 0)))),
             Field("动态效果", Pick([("跟随系统", "system"), ("减少动态", "on"), ("始终开启", "off")], _p.Pet.ReducedMotion, v => _p.Pet.ReducedMotion = v), "减少动态时只换姿势，不玩球。"),
-            Check("开机时让小猫来上班", _p.Pet.StartWithWindows, v => _p.Pet.StartWithWindows = v), Check("打开声音", _p.Pet.SoundEnabled, v => _p.Pet.SoundEnabled = v),
+            Check("让小猫自己走动", _p.Pet.Roam, v => _p.Pet.Roam = v), Check("开机时让小猫来上班", _p.Pet.StartWithWindows, v => _p.Pet.StartWithWindows = v), Check("打开声音", _p.Pet.SoundEnabled, v => _p.Pet.SoundEnabled = v),
             With(Ui.Row(Ui.Button("选择呼噜录音…", () => { var d = new OpenFileDialog { Filter = "WAV 录音|*.wav" }; if (d.ShowDialog(this) == true) { _p.Pet.PurrSoundPath = d.FileName; wav.Text = Path.GetFileName(d.FileName); } }), With(wav, new(4, 7, 0, 0))), new(0, 6, 0, 0)));
     }
     private static T With<T>(T e, Thickness m) where T : FrameworkElement { e.Margin = m; return e; }
@@ -204,7 +204,7 @@ internal sealed class SettingsWindow : Window
         var label = Ui.Text(""); var name = Ui.Text("", style: "H2", m: new(0, 2, 0, 10)); AutomationProperties.SetLiveSetting(name, AutomationLiveSetting.Polite);
         var note = new StackPanel(); var bar = new Border { BorderThickness = new(3, 0, 0, 0), Padding = new(12, 0, 0, 0), Margin = new(0, 18, 0, 0), Child = note };
         var acts = new WrapPanel { ItemWidth = 82 }; var preview = Ui.Col(Ui.Text("动作预览", m: new(0, 0, 0, 7)), acts); preview.Margin = new(0, 22, 0, 0);
-        var missing = Ui.Text("", style: "Dim", m: new(0, 18, 0, 0));
+        var dirs = new WrapPanel { ItemWidth = 82 }; preview.Children.Add(dirs); var missing = Ui.Text("", style: "Dim", m: new(0, 18, 0, 0));
         var pick = Ui.Button("导入素材文件夹…", () => { }); var reset = Ui.Button("换回自带的猫", () => { }, "Ghost"); reset.Click += (_, _) => { _p.Pet.SkinId = null; _status.Text = ""; Show(); };
 
         // 选了新素材、还没保存时，桌面上仍是原来的猫，动作预览对不上，先收起来。
@@ -217,6 +217,7 @@ internal sealed class SettingsWindow : Window
 
             bool Has(string a) => x.Views.Values.Any(v => v.Has(a)); acts.Children.Clear();
             foreach (var a in PetManifest.KnownActions) { var b = Ui.Button(ActionNames[a], () => _c.PreviewAction(a), "Quiet", new(0, 0, 6, 6)); b.IsEnabled = Has(a); acts.Children.Add(b); }
+            dirs.Children.Clear(); if (x.Multi) { foreach (var d in PetPack.Directions) { var b = Ui.Button(PetPack.NameOf(d), () => _c.PreviewView(d), "Quiet", new(0, 0, 6, 6)); b.IsEnabled = x.Views.ContainsKey(d); dirs.Children.Add(b); } var go = Ui.Button("走一走", _c.PreviewRoam, "Quiet", new(0, 0, 6, 6)); go.IsEnabled = Roam.Possible(x); dirs.Children.Add(go); }
             preview.Visibility = pending ? Visibility.Collapsed : Visibility.Visible;
 
             var failed = r?.Errors.Count > 0; var warn = r?.Warnings ?? x.Validate().Warnings; var lack = warn.Where(w => w.Contains("还没有素材")).Select(w => ActionNames[w[..w.IndexOf('：')]]).ToList(); var lines = failed ? r!.Errors : warn.Where(w => !w.Contains("还没有素材")).ToList(); var off = lines.Count(w => w.Contains("已停用"));

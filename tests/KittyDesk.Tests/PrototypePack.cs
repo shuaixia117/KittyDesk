@@ -40,5 +40,11 @@ public sealed class PrototypePack : IDisposable
         var z = new MemoryStream(); using (var s = new ZLibStream(z, CompressionLevel.Fastest, true)) for (var y = 0; y < h; y++) { s.WriteByte(0); s.Write(px.Slice(y * w * 4, w * 4)); }
         SyntheticPack.Chunk(o, "IDAT", z.ToArray()); SyntheticPack.Chunk(o, "IEND", []); return o.ToArray();
     }
+    /// <summary>读回 <see cref="RgbaPng"/> 写出的图（每行都没有滤波），只用于核对测试图。</summary>
+    public static (int W, int H, byte[] Px) ReadRgba(string file)
+    {
+        var b = File.ReadAllBytes(file); int w = BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(16)), h = BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(20)), n = BinaryPrimitives.ReadInt32BigEndian(b.AsSpan(33)); var px = new byte[w * h * 4];
+        using var z = new ZLibStream(new MemoryStream(b, 41, n), CompressionMode.Decompress); for (var y = 0; y < h; y++) { if (z.ReadByte() != 0) throw new FormatException(); z.ReadExactly(px.AsSpan(y * w * 4, w * 4)); } return (w, h, px);
+    }
     public void Dispose() => Directory.Delete(Dir, true);
 }

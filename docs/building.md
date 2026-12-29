@@ -59,7 +59,24 @@ dotnet test tests\KittyDesk.Tests -c Release
 
 动作还不全的原型包用另一个变量 `KITTY_PROTOTYPE`，用法相同。它只检查能否导入、播放和回到待机，不能代替上面的完整检查。
 
-要得到一份多方向的几何体示例包，把 `KITTY_VIEW_DEMO` 设为一个新文件夹，再在设置里导入它：
+真实的多方向包用 `KITTY_DIANDIAN_MULTI`，指向最外层带 `views` 的文件夹。它核对安装副本、帧序和帧长、借用与回退，数字按当前这份包写，换包时改 `LocalMultiPackTests.cs`。方向各自的子文件夹是普通包，要单独查时用 `KITTY_PROTOTYPE`。
+
+把走动的原始帧并进四方向包（需要 Python、Pillow 和 numpy），再检查结果：
+
+```bat
+python tools\roam-pack\convert.py --base D:\four-views --source D:\roam-frames --out D:\roam-pack
+set KITTY_DIANDIAN_ROAM=D:\roam-pack
+dotnet test tests\KittyDesk.Tests -c Release
+```
+
+四个方向都能起身和趴下的包用另一个变量 `KITTY_DIANDIAN_FOUR`，指向素材自带脚本的输出文件夹，数字写在 `LocalFourWayPackTests.cs`。它和上面那份“正面、背面只能路过”的旧包分开检查，两个变量可以同时设：
+
+```bat
+set KITTY_DIANDIAN_FOUR=D:\four-way-pack
+dotnet test tests\KittyDesk.Tests -c Release
+```
+
+要得到一份会自己走动的多方向几何体示例包，把 `KITTY_VIEW_DEMO` 设为一个新文件夹，再在设置里导入它。这个变量是写入位置，不要指向真实素材：
 
 ```bat
 set KITTY_VIEW_DEMO=D:\view-demo
